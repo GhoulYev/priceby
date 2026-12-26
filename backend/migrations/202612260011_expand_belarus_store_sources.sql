@@ -41,10 +41,10 @@ SET is_active = TRUE,
     updated_at = NOW()
 WHERE domain = '7745.by';
 
--- 224.by publishes a sitemap index pointing to its product sitemap.
+-- e2.by publishes a large catalogue sitemap with product detail URLs.
 INSERT INTO stores (name, domain, source_kind, is_active, requires_partner_access, crawl_interval_seconds, adapter_config)
-VALUES ('224.by', '224.by', 'schema_product', TRUE, FALSE, 1800,
-        '{"mode":"public_product_sitemap","sitemap_urls":["https://224.by/sitemap-224-1.xml"],"page_budget":25}'::jsonb)
+VALUES ('e2.by', 'e2.by', 'schema_product', TRUE, FALSE, 1800,
+        '{"mode":"public_product_sitemap","sitemap_urls":["https://e2.by/sitemap.xml"],"page_budget":25}'::jsonb)
 ON CONFLICT (domain) DO UPDATE SET
     name = EXCLUDED.name,
     source_kind = EXCLUDED.source_kind,
