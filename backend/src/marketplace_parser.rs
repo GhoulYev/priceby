@@ -559,16 +559,26 @@ async fn import_sitemap_pages(
         .build()?;
 
     let robots_rules = load_robots_rules(&client, domain).await?;
+    // Sitemap indexes contain links to child sitemaps, not product pages.
+    // Walk a bounded number of same-host HTTPS sitemap documents before importing URLs.
     let mut pages = Vec::new();
-    for sitemap in sitemap_urls {
-        let parsed = Url::parse(sitemap)?;
+    let mut pending_sitemaps = sitemap_urls.to_vec();
+    let mut processed_sitemaps = HashSet::new();
+    while let Some(sitemap) = pending_sitemaps.pop() {
+        if processed_sitemaps.contains(&sitemap) {
+            continue;
+        }
+        if processed_sitemaps.len() >= 50 {
+            anyhow::bail!("Sitemap index exceeded the 50-document safety limit");
+        }
+        let parsed = Url::parse(&sitemap)?;
         if parsed.scheme() != "https" || parsed.host_str() != Some(domain) {
             anyhow::bail!("Sitemap URL is outside approved HTTPS host {domain}");
         }
         if !robots_path_allowed(&robots_rules, &parsed) {
             anyhow::bail!("robots.txt disallows sitemap URL {sitemap}");
         }
-        let response = client.get(sitemap).send().await?.error_for_status()?;
+        let response = client.get(&sitemap).send().await?.error_for_status()?;
         let body = response.text().await?;
         if body.len() > 50 * 1024 * 1024 {
             anyhow::bail!("Sitemap exceeds 50 MiB limit");
@@ -577,32 +587,55 @@ async fn import_sitemap_pages(
         let mut reader = quick_xml::Reader::from_str(&body);
         reader.config_mut().trim_text(true);
         let mut inside_loc = false;
+        let mut is_sitemap_index = false;
+        let mut locations = Vec::new();
         loop {
             match reader.read_event() {
-                Ok(quick_xml::events::Event::Start(event)) if event.name().as_ref() == b"loc" => {
+                Ok(quick_xml::events::Event::Start(event))
+                    if event.name().as_ref() == b"sitemapindex" =>
+                {
+                    is_sitemap_index = true;
+                }
+                Ok(quick_xml::events::Event::Start(event))
+                    if event.name().as_ref() == b"loc" =>
+                {
                     inside_loc = true;
                 }
                 Ok(quick_xml::events::Event::Text(event)) if inside_loc => {
-                    let raw = event.unescape()?.to_string();
-                    let candidate = Url::parse(&raw)?;
-                    let path_allowed = path_prefixes.is_empty()
-                        || path_prefixes
-                            .iter()
-                            .any(|prefix| candidate.path().starts_with(prefix));
-                    if candidate.scheme() == "https"
-                        && candidate.host_str() == Some(domain)
-                        && robots_path_allowed(&robots_rules, &candidate)
-                        && path_allowed
-                    {
-                        pages.push(candidate.to_string());
-                    }
+                    locations.push(event.unescape()?.to_string());
                 }
-                Ok(quick_xml::events::Event::End(event)) if event.name().as_ref() == b"loc" => {
+                Ok(quick_xml::events::Event::End(event))
+                    if event.name().as_ref() == b"loc" =>
+                {
                     inside_loc = false;
                 }
                 Ok(quick_xml::events::Event::Eof) => break,
                 Ok(_) => {}
                 Err(error) => return Err(error.into()),
+            }
+        }
+
+        processed_sitemaps.insert(sitemap);
+        for raw in locations {
+            let Ok(candidate) = Url::parse(&raw) else {
+                continue;
+            };
+            if candidate.scheme() != "https"
+                || candidate.host_str() != Some(domain)
+                || !robots_path_allowed(&robots_rules, &candidate)
+            {
+                continue;
+            }
+            if is_sitemap_index {
+                pending_sitemaps.push(candidate.to_string());
+            } else {
+                let path_allowed = path_prefixes.is_empty()
+                    || path_prefixes
+                        .iter()
+                        .any(|prefix| candidate.path().starts_with(prefix));
+                if path_allowed {
+                    pages.push(candidate.to_string());
+                }
             }
         }
     }
