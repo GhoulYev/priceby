@@ -40,6 +40,7 @@ struct ProductResult {
     lowest_price: Option<f64>,
     currency: String,
     offers_count: i64,
+    image_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -51,6 +52,7 @@ struct OfferResult {
     currency: String,
     product_url: String,
     availability: String,
+    image_url: Option<String>,
     checked_at: DateTime<Utc>,
 }
 
@@ -140,6 +142,7 @@ async fn search(
                MIN(o.price) FILTER (WHERE o.currency = 'BYN')::float8 AS lowest_price,
                'BYN'::text AS currency,
                COUNT(o.id) FILTER (WHERE o.currency = 'BYN')::bigint AS offers_count,
+               (SELECT oi.image_url FROM offers oi WHERE oi.product_id = p.id AND oi.is_active = TRUE AND oi.currency = 'BYN' AND oi.image_url IS NOT NULL ORDER BY oi.price ASC LIMIT 1) AS image_url,
                (
                    ts_rank(p.search_vector, websearch_to_tsquery('simple', $1))
                    + similarity(p.normalized_title, $2)
@@ -165,6 +168,7 @@ async fn search(
             Option<f64>,
             String,
             i64,
+            Option<String>,
             f64,
         ),
     >(&sql)
@@ -186,6 +190,7 @@ async fn search(
             lowest_price: r.4,
             currency: r.5,
             offers_count: r.6,
+            image_url: r.7,
         })
         .collect();
 
@@ -248,12 +253,13 @@ async fn product_offers(
             String,
             String,
             String,
+            Option<String>,
             DateTime<Utc>,
         ),
     >(
         r#"
         SELECT o.id, s.name, s.domain, o.price::float8, o.currency,
-               o.product_url, o.availability, o.checked_at
+               o.product_url, o.availability, o.image_url, o.checked_at
         FROM offers o
         JOIN stores s ON s.id = o.store_id
         WHERE o.product_id = $1 AND o.is_active = TRUE AND o.currency = 'BYN'
@@ -275,7 +281,8 @@ async fn product_offers(
                 currency: r.4,
                 product_url: r.5,
                 availability: r.6,
-                checked_at: r.7,
+                image_url: r.7,
+                checked_at: r.8,
             })
             .collect(),
     ))
