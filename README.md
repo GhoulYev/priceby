@@ -14,12 +14,12 @@
 - Refresh configured sources in the background every 30 minutes.
 - Discover product pages from configured merchant sitemaps, obey each host's `robots.txt`, and throttle page requests.
 - Parse Schema.org JSON-LD first, with a conservative visible-price fallback for stores that omit JSON-LD.
-- Source diagnostics API: `GET /api/v1/sources`.
+- External product image URLs extracted from Schema.org `Product.image` and exposed by the API; image files are loaded directly by the visitor's browser from the merchant/CDN and are not downloaded or stored by PriceBY.\n- Source diagnostics API: `GET /api/v1/sources`.
 - Search API: `GET /api/v1/search?q=...`.
 - Product offers API: `GET /api/v1/products/{id}/offers`.
 - Health endpoint: `GET /health`.
 
-## Technology
+## Project model\n\nPriceBY is a free, independent, non-commercial search and comparison project. It does not sell goods, accept orders or payments, arrange delivery, charge merchants for placement, or earn commissions. Purchases take place on the merchant's own website. Displayed prices, availability and images are informational and should be verified with the seller.\n\nProduct image URLs are external references. The backend stores the URL only; it does not fetch or proxy image files. The browser requests images directly from merchant websites or their CDNs. Images are shown only when a source exposes an HTTPS image URL. A missing or unavailable image is replaced with a placeholder. External image availability, rights and terms remain the responsibility of the respective source/rightsholder; public accessibility alone does not grant a reuse licence.\n\nThe frontend includes draft information pages at `/about`, `/terms`, `/privacy` and `/copyright`. The legal pages contain operator/contact placeholders and are not a substitute for review against the operator's actual jurisdiction and hosting configuration. Fill every placeholder before public launch.\n\n## Technology
 
 - **Backend:** Rust, Axum, Tokio, SQLx
 - **Database:** PostgreSQL
@@ -41,7 +41,7 @@
 | iCenter | Public product sitemap + individual Apple product pages | Pilot connector enabled; direct iPhone 14 product URLs plus filtered sitemap import. robots.txt allows these product paths; terms still need confirmation. |
 | E-mall.by | Partner feed / API | Candidate only; an agreed format is required |
 
-Partner-only candidate sources are disabled by default. Cyber Market and iCenter are the first low-rate pilots because they publish product URLs in public sitemaps and their current robots.txt files do not disallow the product-page paths used by the connectors. This technical crawl check is not a legal license or a substitute for reviewing each merchant's current terms. Confirm permission with the merchant before commercial use and disable the source immediately if requested. The crawler reads only same-host HTTPS product URLs listed in the configured sitemap, checks robots.txt, waits at least 1.2 seconds between product requests, and stops on HTTP 401/403/429/451 and server errors. It does not use search endpoints, login, CAPTCHA, proxy rotation, anti-bot bypass, or internal APIs.
+Partner-only candidate sources are disabled by default. Cyber Market and iCenter are the first low-rate pilots because they publish product URLs in public sitemaps and their current robots.txt files do not disallow the product-page paths used by the connectors. This technical crawl check is not a legal license or a substitute for reviewing each merchant's current terms. Review the merchant's terms and applicable rights before enabling a source, even for this free project, and disable the source immediately if requested. The crawler reads only same-host HTTPS product URLs listed in the configured sitemap, checks robots.txt, waits at least 1.2 seconds between product requests, and stops on HTTP 401/403/429/451 and server errors. It does not use search endpoints, login, CAPTCHA, proxy rotation, anti-bot bypass, or internal APIs.
 
 ## Run locally with Docker Compose
 
