@@ -163,11 +163,22 @@ pub fn parse_product_page(
             .map(|node| node.text().collect::<String>().trim().to_owned())
             .filter(|value| !value.is_empty())
         {
-            // Some stores omit JSON-LD. Accept only a visible amount explicitly marked as BYN.
-            let body_text = document.root_element().text().collect::<Vec<_>>().join(" ");
-            let price_re =
-                regex::Regex::new(r"(?i)([0-9][0-9\s]*[,.][0-9]{2})\s*(?:р\.?|руб\.?|byn)")?;
-            if let Some(raw_price) = price_re.captures(&body_text).and_then(|c| c.get(1)) {
+            // Some stores omit JSON-LD and expose price in the SEO description.
+            let mut page_text = document.root_element().text().collect::<Vec<_>>().join(" ");
+            let meta_selector =
+                Selector::parse("meta[name='description'], meta[property='og:description']")
+                    .expect("valid meta selector");
+            for meta in document.select(&meta_selector) {
+                if let Some(content) = meta.value().attr("content") {
+                    page_text.push(' ');
+                    page_text.push_str(content);
+                }
+            }
+            // Accept only an amount explicitly followed by a BYN marker.
+            let price_re = regex::Regex::new(
+                r"(?i)([0-9][0-9\s]*(?:[,.][0-9]{2})?)\s*(?:р\.?|руб\.?|byn)",
+            )?;
+            if let Some(raw_price) = price_re.captures(&page_text).and_then(|c| c.get(1)) {
                 let normalized = raw_price
                     .as_str()
                     .replace(' ', "")
@@ -175,7 +186,7 @@ pub fn parse_product_page(
                     .replace(',', ".");
                 if let Ok(price) = normalized.parse::<f64>() {
                     if price.is_finite() && price > 0.0 {
-                        let lower = body_text.to_lowercase();
+                        let lower = page_text.to_lowercase();
                         let stock = if lower.contains("нет в наличии")
                             || lower.contains("нет в продаже")
                             || lower.contains("out of stock")
@@ -495,6 +506,7 @@ async fn import_sitemap_pages(
     domain: &str,
     sitemap_urls: &[String],
     page_budget: usize,
+    path_prefixes: &[String],
 ) -> anyhow::Result<usize> {
     if sitemap_urls.is_empty() {
         anyhow::bail!("No sitemap_urls configured");
@@ -532,9 +544,14 @@ async fn import_sitemap_pages(
                 Ok(quick_xml::events::Event::Text(event)) if inside_loc => {
                     let raw = event.unescape()?.to_string();
                     let candidate = Url::parse(&raw)?;
+                    let path_allowed = path_prefixes.is_empty()
+                        || path_prefixes
+                            .iter()
+                            .any(|prefix| candidate.path().starts_with(prefix));
                     if candidate.scheme() == "https"
                         && candidate.host_str() == Some(domain)
                         && robots_path_allowed(&robots_rules, &candidate)
+                        && path_allowed
                     {
                         pages.push(candidate.to_string());
                     }
@@ -629,40 +646,49 @@ pub async fn refresh_schema_sources(pool: &PgPool) {
     match rows {
         Ok(sources) => {
             for (id, domain, config) in sources {
-                let urls = config
-                    .get("product_urls")
-                    .and_then(Value::as_array)
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                let sitemap_urls = config
-                    .get("sitemap_urls")
-                    .and_then(Value::as_array)
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-
-                let result = if !urls.is_empty() {
-                    import_configured_pages(pool, id, &domain, &urls).await
-                } else if !sitemap_urls.is_empty() {
-                    let page_budget = config
-                        .get("page_budget")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(50) as usize;
-                    import_sitemap_pages(pool, id, &domain, &sitemap_urls, page_budget).await
-                } else {
-                    continue;
+                let read_urls = |key: &str| {
+                    config
+                        .get(key)
+                        .and_then(Value::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_owned)
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default()
                 };
+                let urls = read_urls("product_urls");
+                let sitemap_urls = read_urls("sitemap_urls");
+                let path_prefixes = read_urls("path_prefixes");
+                if urls.is_empty() && sitemap_urls.is_empty() {
+                    continue;
+                }
+
+                let result: anyhow::Result<usize> = async {
+                    let mut imported = 0usize;
+                    if !urls.is_empty() {
+                        imported += import_configured_pages(pool, id, &domain, &urls).await?;
+                    }
+                    if !sitemap_urls.is_empty() {
+                        let page_budget = config
+                            .get("page_budget")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(50) as usize;
+                        imported += import_sitemap_pages(
+                            pool,
+                            id,
+                            &domain,
+                            &sitemap_urls,
+                            page_budget,
+                            &path_prefixes,
+                        )
+                        .await?;
+                    }
+                    Ok(imported)
+                }
+                .await;
 
                 match result {
                     Ok(count) => tracing::info!("Imported {count} offers from {domain}"),
@@ -716,6 +742,19 @@ mod tests {
         assert_eq!(offers[0].price, 4184.60);
         assert_eq!(offers[0].currency, "BYN");
         assert_eq!(offers[0].availability, "in_stock");
+    }
+
+    #[test]
+    fn parses_price_from_seo_description() {
+        let html = r#"<html><head><meta name="description" content="Купить Apple iPhone 14 по цене 1730 BYN"/></head><body><h1>Apple iPhone 14 128GB (желтый)</h1></body></html>"#;
+        let offers = parse_product_page(
+            html,
+            "https://i-center.by/apple-iphone-14-128gb-zheltyj",
+        )
+        .unwrap();
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].title, "Apple iPhone 14 128GB (желтый)");
+        assert_eq!(offers[0].price, 1730.0);
     }
 
     #[test]
