@@ -68,6 +68,7 @@ export default function Home() {
   const [rate, setRate] = useState<UsdRate | null>(null);
   const [rateError, setRateError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [searched, setSearched] = useState(false);
 
@@ -95,6 +96,23 @@ export default function Home() {
       setTotal(0);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function loadMore() {
+    if (loadingMore || offers.length >= total) return;
+    setLoadingMore(true);
+    try {
+      const response = await fetch(
+        `${API}/api/v1/search/offers?q=${encodeURIComponent(query.trim())}&sort=${sort}&limit=200&offset=${offers.length}`
+      );
+      if (!response.ok) throw new Error("Не удалось загрузить следующие предложения");
+      const data = await response.json();
+      setOffers(current => [...current, ...(data.items ?? [])]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Ошибка загрузки предложений");
+    } finally {
+      setLoadingMore(false);
     }
   }
 
@@ -194,7 +212,7 @@ export default function Home() {
               ))}
             </div>
           )}
-          {total > offers.length && <p className="more-hint">Показано {offers.length} из {total}. Уточните запрос, чтобы сузить результаты.</p>}
+          {total > offers.length && <div className="load-more-wrap"><button className="load-more" onClick={loadMore} disabled={loadingMore}>{loadingMore ? "Загружаем…" : `Показать ещё (${total - offers.length})`}</button></div>}
         </section>
       )}
 
