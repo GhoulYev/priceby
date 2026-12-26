@@ -204,7 +204,7 @@ pub fn parse_product_page(
             }
             // Accept only an amount explicitly followed by a BYN marker.
             let price_re =
-                regex::Regex::new(r"(?i)([0-9][0-9\s]*(?:[,.][0-9]{2})?)\s*(?:р\.?|руб\.?|byn)")?;
+                regex::Regex::new(r"(?i)([0-9][0-9\s]*(?:[,.][0-9]{2})?)\s*(?:р\.?|руб\.?|byn|Ҕ)")?;
             if let Some(raw_price) = price_re.captures(&page_text).and_then(|c| c.get(1)) {
                 let normalized = raw_price
                     .as_str()
@@ -789,6 +789,16 @@ mod tests {
         assert_eq!(offers[0].price, 4184.60);
         assert_eq!(offers[0].currency, "BYN");
         assert_eq!(offers[0].availability, "in_stock");
+    }
+
+    #[test]
+    fn parses_visible_price_with_belarusian_currency_sign() {
+        let html = r#"<html><body><h1>Шкаф Black Red White Индиана JSZF 2d2s</h1><p>477,87 Ҕ</p></body></html>"#;
+        let offers =
+            parse_product_page(html, "https://www.21vek.by/cupboards/product.html").unwrap();
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].price, 477.87);
+        assert_eq!(offers[0].currency, "BYN");
     }
 
     #[test]

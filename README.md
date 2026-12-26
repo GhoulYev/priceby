@@ -47,15 +47,18 @@ The frontend includes draft information pages at `/about`, `/terms`, `/privacy` 
 | Wildberries.by | Seller API / partner feed | Candidate only; seller API access is limited to the seller account's permissions |
 | Ozon.by | Seller API / partner feed | Candidate only; requires seller credentials and does not provide an unrestricted competitor catalogue |
 | Onliner.by | B2B API | Candidate only; partner access/contract may be required |
-| 21vek.by | Approved product pages / partner feed | Parser support exists; authorized URLs or a feed are still required |
+| 21vek.by | Public product-card sitemap + Schema.org pages | Enabled; rotating product-card sitemap shards configured |
 | Deal.by | Approved product pages / YML | Parser support exists; an authorized source is still required |
-| 7745.by | Approved product pages / partner feed | Candidate only; product pages appear in its sitemap, but terms/permission need confirmation |
+| 7745.by | Public product sitemap + Schema.org pages | Enabled; three product sitemap shards configured |
 | Shop.by | Approved product pages / YML | Seller onboarding and commercial terms required |
-| Cyber Market | Public product sitemap + product pages | Pilot connector enabled; 150 pages per 30-minute cycle, robots.txt enforced. Confirm terms with the merchant before commercial use. |
+| e2.by | Public catalogue sitemap + Schema.org pages | Enabled; sitemap contains product detail URLs and is crawled incrementally |
+| TUF.by | Dedicated product sitemap + Schema.org pages | Enabled; published product sitemap configured |
+| RTK.by | Bitrix product sitemaps + Schema.org pages | Enabled; product sitemap shards configured |
+| Cyber Market | Public product sitemap + product pages | Pilot connector enabled; 150 pages per 30-minute cycle, robots.txt enforced. |
 | iCenter | Public product sitemap + individual Apple product pages | Pilot connector enabled; direct iPhone 14 product URLs plus filtered sitemap import. robots.txt allows these product paths; terms still need confirmation. |
 | E-mall.by | Partner feed / API | Candidate only; an agreed format is required |
 
-Partner-only candidate sources are disabled by default. Cyber Market and iCenter are the first low-rate pilots because they publish product URLs in public sitemaps and their current robots.txt files do not disallow the product-page paths used by the connectors. This technical crawl check is not a legal license or a substitute for reviewing each merchant's current terms. Review the merchant's terms and applicable rights before enabling a source, even for this free project, and disable the source immediately if requested. The crawler reads only same-host HTTPS product URLs listed in the configured sitemap, checks robots.txt, waits at least 1.2 seconds between product requests, and stops on HTTP 401/403/429/451 and server errors. It does not use search endpoints, login, CAPTCHA, proxy rotation, anti-bot bypass, or internal APIs.
+PriceBY now enables sitemap-based imports for Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by and RTK.by. Each connector uses published sitemap URLs, same-host HTTPS product pages, robots.txt checks, a 1.2-second minimum delay between product requests, and stops on HTTP 401/403/429/451 and server errors. Catalogue coverage is incremental: the worker processes a bounded number of pages per cycle, and only pages exposing supported Product/Offer data become searchable offers. A source being enabled does not guarantee every product page contains machine-readable prices or images. Onliner, Wildberries, Ozon and Shop.by remain separate integrations because their public catalogue paths are not currently suitable for this generic sitemap parser. The crawler does not use login, CAPTCHA, proxy rotation, anti-bot bypass, or private APIs.
 
 ## Run locally with Docker Compose
 
@@ -87,31 +90,31 @@ Partner-only candidate sources are disabled by default. Cyber Market and iCenter
 
 The API applies SQL migrations during startup. PostgreSQL is bound to localhost and is not exposed to the public network by default. `NEXT_PUBLIC_API_URL` is embedded into the frontend at build time; set it in `.env` before building when deploying to a remote host.
 
-Only the explicitly configured pilot connectors are active by default. At the time of this revision, these are Cyber Market and iCenter; candidate sources requiring partner access remain disabled. Therefore search coverage is limited to products actually imported from enabled sources and is not a complete catalogue of every Belarusian shop. Do not enable a merchant source without confirming that its feed/API or page access is permitted.
+The initial enabled source set includes Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by and RTK.by. Search coverage grows as the background worker traverses their product sitemaps; it is not a complete catalogue of every Belarusian shop.
 
-The first source sweep starts about 10 seconds after API startup. The Cyber Market pilot processes up to 150 product pages per cycle with a 1.2-second minimum delay, so initial catalogue population is gradual. Check `/api/v1/sources` and `docker compose logs -f api` to see import progress and errors.
+The first source sweep starts about 10 seconds after API startup. The newly enabled sitemap connectors each process up to 25 product pages per cycle with a 1.2-second minimum delay, so the first catalogue population is gradual. Check `/api/v1/sources` and `docker compose logs -f api` to see import progress and errors.
 
-## Configure an authorized Schema.org source
+## Configure a public Schema.org sitemap source
 
-1. Obtain partner permission or confirm that the intended access method is permitted.
-2. Verify that product pages expose Schema.org `Product` data and `offers` in `script[type="application/ld+json"]`.
-3. Add explicit product page URLs to the store's `adapter_config` and enable the source. Example:
+1. Verify that the store publishes a sitemap and that product-page paths are allowed by its `robots.txt`.
+2. Verify that product pages expose Schema.org `Product` data and `offers` in JSON-LD.
+3. Configure the sitemap URL and a conservative per-cycle page budget. Example:
 
    ```sql
    UPDATE stores
    SET adapter_config = jsonb_build_object(
-         'mode', 'approved_public_product_pages',
-         'product_urls', jsonb_build_array(
-           'https://shop.example.by/product/sku-1',
-           'https://shop.example.by/product/sku-2'
-         )
+         'mode', 'public_product_sitemap',
+         'sitemap_urls', jsonb_build_array(
+           'https://shop.example.by/sitemap-products.xml'
+         ),
+         'page_budget', 25
        ),
        requires_partner_access = FALSE,
        is_active = TRUE
    WHERE domain = 'shop.example.by' AND source_kind = 'schema_product';
    ```
 
-The explicit-URL parser processes at most 500 product pages per store per cycle, limits HTML responses to 5 MiB, uses a 25-second timeout, requires HTTPS, checks the exact merchant domain, and obeys robots.txt. The sitemap importer processes at most 200 pages per cycle (150 for the Cyber Market pilot), rotates through sitemap URLs between cycles, limits HTML responses to 5 MiB, and uses the same host and robots checks. It does not guess product URLs.
+The explicit-URL parser processes at most 500 product pages per store per cycle. The sitemap importer processes at most 200 pages per cycle (25 for the newly enabled connectors), rotates through discovered URLs, limits HTML responses to 5 MiB, requires same-host HTTPS and obeys robots.txt. It does not guess product URLs.
 
 ## Configure an authorized YML feed
 
