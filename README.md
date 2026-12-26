@@ -126,7 +126,7 @@ npm install
 npm run build
 ```
 
-GitHub Actions runs Rust formatting/checks and a frontend production build on pushes and pull requests. These checks are not a substitute for end-to-end testing against PostgreSQL and authorized merchant sources.
+GitHub Actions runs Rust formatting, compilation checks, unit tests, and a frontend production build on pushes and pull requests. These checks are not a substitute for end-to-end testing against PostgreSQL and authorized merchant sources.
 
 ## Roadmap
 

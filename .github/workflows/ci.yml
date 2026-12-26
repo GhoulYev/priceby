@@ -25,6 +25,9 @@ jobs:
       - name: Check compilation
         working-directory: backend
         run: cargo check
+      - name: Run unit tests
+        working-directory: backend
+        run: cargo test
 
   frontend:
     name: Frontend build
