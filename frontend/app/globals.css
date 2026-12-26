@@ -105,3 +105,29 @@ footer small { display: block; max-width: 700px; margin: 0 auto; line-height: 1.
   .product-visual { width: 60px; flex-basis: 60px; }
   .product-visual .product-image, .product-visual .image-placeholder { width: 60px; height: 52px; flex-basis: 52px; }
 }
+
+.rate-status { margin-top: 12px; color: var(--muted); font-size: 12px; }
+.offer { grid-template-columns: 76px minmax(0, 1fr) minmax(125px, auto) auto; align-items: center; }
+.offer-image-wrap { width: 76px; height: 76px; display: flex; align-items: center; justify-content: center; }
+.offer-image-wrap .product-image, .offer-image-wrap .image-placeholder { width: 76px; height: 76px; }
+.offer-details { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.offer-title { font-size: 14px; line-height: 1.4; }
+.store-name { color: var(--ink); font-weight: 600; }
+.availability { color: #a45b20; }
+.availability.in-stock { color: #17834c; }
+.updated-at { color: var(--muted); }
+.offer-prices { display: flex; flex-direction: column; gap: 5px; text-align: right; white-space: nowrap; }
+.offer-prices strong { font-size: 17px; color: var(--blue); }
+.offer-prices span { color: var(--muted); font-size: 13px; }
+.store-button { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 16px; border-radius: 9px; color: white !important; background: var(--blue); font-size: 13px; font-weight: 700; text-decoration: none !important; white-space: nowrap; }
+.store-button:hover { filter: brightness(.94); }
+.more-hint { color: var(--muted); font-size: 12px; text-align: center; margin: 14px 0; }
+.empty p { margin-bottom: 0; }
+@media (max-width: 720px) {
+  .offer { grid-template-columns: 60px minmax(0, 1fr); gap: 10px 12px; padding: 14px 12px; }
+  .offer-image-wrap, .offer-image-wrap .product-image, .offer-image-wrap .image-placeholder { width: 60px; height: 60px; }
+  .offer-details { grid-column: 2; }
+  .offer-prices { grid-column: 2; grid-row: 2; flex-direction: row; align-items: baseline; text-align: left; gap: 10px; }
+  .store-button { grid-column: 2; grid-row: 3; width: fit-content; min-height: 38px; }
+  .offer-title { font-size: 13px; }
+}
