@@ -41,6 +41,7 @@ struct ProductResult {
     currency: String,
     offers_count: i64,
     image_url: Option<String>,
+    image_source: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -143,6 +144,7 @@ async fn search(
                'BYN'::text AS currency,
                COUNT(o.id) FILTER (WHERE o.currency = 'BYN')::bigint AS offers_count,
                (SELECT oi.image_url FROM offers oi WHERE oi.product_id = p.id AND oi.is_active = TRUE AND oi.currency = 'BYN' AND oi.image_url IS NOT NULL ORDER BY oi.price ASC LIMIT 1) AS image_url,
+               (SELECT si.domain FROM offers oi JOIN stores si ON si.id = oi.store_id WHERE oi.product_id = p.id AND oi.is_active = TRUE AND oi.currency = 'BYN' AND oi.image_url IS NOT NULL ORDER BY oi.price ASC LIMIT 1) AS image_source,
                (
                    ts_rank(p.search_vector, websearch_to_tsquery('simple', $1))
                    + similarity(p.normalized_title, $2)
@@ -169,6 +171,7 @@ async fn search(
             String,
             i64,
             Option<String>,
+            Option<String>,
             f64,
         ),
     >(&sql)
@@ -191,6 +194,7 @@ async fn search(
             currency: r.5,
             offers_count: r.6,
             image_url: r.7,
+            image_source: r.8,
         })
         .collect();
 
