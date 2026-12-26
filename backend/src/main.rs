@@ -296,6 +296,7 @@ async fn search_offers(
     )
     .bind(query)
     .bind(&normalized_query)
+    .bind(&compact_query)
     .fetch_one(&state.db)
     .await
     .map_err(internal_error)?;
@@ -330,7 +331,7 @@ async fn search_offers(
                )
           )
         ORDER BY {order_by}
-        LIMIT $3 OFFSET $4
+        LIMIT $4 OFFSET $5
         "#
     );
 
