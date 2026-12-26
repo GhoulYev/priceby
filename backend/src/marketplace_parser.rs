@@ -792,6 +792,15 @@ mod tests {
     }
 
     #[test]
+    fn parses_visible_price_with_belarusian_currency_sign() {
+        let html = r#"<html><body><h1>Шкаф Black Red White Индиана JSZF 2d2s</h1><p>477,87 Ҕ</p></body></html>"#;
+        let offers = parse_product_page(html, "https://www.21vek.by/cupboards/product.html").unwrap();
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].price, 477.87);
+        assert_eq!(offers[0].currency, "BYN");
+    }
+
+    #[test]
     fn parses_price_from_seo_description() {
         let html = r#"<html><head><meta name="description" content="Купить Apple iPhone 14 по цене 1730 BYN"/></head><body><h1>Apple iPhone 14 128GB (желтый)</h1></body></html>"#;
         let offers =
