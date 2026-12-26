@@ -591,7 +591,8 @@ async fn import_sitemap_pages(
         sleep(Duration::from_millis(1200)).await;
         let response = match response_result {
             Ok(response)
-                if response.status().as_u16() == 429 || response.status().is_server_error() =>
+                if matches!(response.status().as_u16(), 401 | 403 | 429 | 451)
+                    || response.status().is_server_error() =>
             {
                 anyhow::bail!(
                     "Source throttled or unavailable while fetching {page}: HTTP {}",
