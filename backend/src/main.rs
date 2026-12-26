@@ -631,3 +631,19 @@ async fn main() -> anyhow::Result<()> {
     axum::serve(listener, app).await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_search_query;
+
+    #[test]
+    fn search_splits_letters_and_digits_in_model_names() {
+        assert_eq!(normalize_search_query("RTX3070"), "rtx 3070");
+        assert_eq!(normalize_search_query("iPhone17Pro"), "iphone 17 pro");
+    }
+
+    #[test]
+    fn search_keeps_cyrillic_product_names() {
+        assert_eq!(normalize_search_query("Ноутбук 15Pro"), "ноутбук 15 pro");
+    }
+}
