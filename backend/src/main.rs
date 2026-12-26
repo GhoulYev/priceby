@@ -417,7 +417,7 @@ async fn usd_rate(
     State(state): State<AppState>,
 ) -> Result<Json<UsdRateResponse>, (StatusCode, Json<ErrorResponse>)> {
     if let Some(cached) = state.rate_cache.read().await.clone() {
-        if Utc::now() - cached.fetched_at < ChronoDuration::hours(1) {
+        if Utc::now() - cached.fetched_at.clone() < ChronoDuration::hours(1) {
             return Ok(Json(UsdRateResponse {
                 usd_to_byn: cached.usd_to_byn,
                 date: cached.date,
