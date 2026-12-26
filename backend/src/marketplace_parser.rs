@@ -35,11 +35,14 @@ fn text(value: Option<&Value>) -> Option<String> {
 fn external_image_url(value: Option<&Value>, base: &Url) -> Option<String> {
     let candidate = match value? {
         Value::String(value) => Some(value.as_str()),
-        Value::Object(object) => object.get("url").or_else(|| object.get("@id")).and_then(Value::as_str),
+        Value::Object(object) => object
+            .get("url")
+            .or_else(|| object.get("@id"))
+            .and_then(Value::as_str),
         Value::Array(values) => {
-            return values.iter().find_map(|value| {
-                external_image_url(Some(value), base)
-            });
+            return values
+                .iter()
+                .find_map(|value| external_image_url(Some(value), base));
         }
         _ => None,
     }?;
@@ -238,10 +241,18 @@ pub fn parse_product_page(
                             product_url: base.to_string(),
                             availability: stock.to_owned(),
                             image_url: document
-                                .select(&Selector::parse("meta[property='og:image']").expect("valid meta selector"))
+                                .select(
+                                    &Selector::parse("meta[property='og:image']")
+                                        .expect("valid meta selector"),
+                                )
                                 .next()
                                 .and_then(|node| node.value().attr("content"))
-                                .and_then(|value| external_image_url(Some(&Value::String(value.to_owned())), &base)),
+                                .and_then(|value| {
+                                    external_image_url(
+                                        Some(&Value::String(value.to_owned())),
+                                        &base,
+                                    )
+                                }),
                         });
                     }
                 }
