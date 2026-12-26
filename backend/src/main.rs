@@ -263,11 +263,17 @@ async fn search_offers(
 ) -> Result<Json<OfferSearchResponse>, (StatusCode, Json<ErrorResponse>)> {
     let query = params.q.trim();
     if query.is_empty() || query.len() > 200 {
-        return Err(api_error(StatusCode::BAD_REQUEST, "Укажите поисковый запрос длиной до 200 символов"));
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "Укажите поисковый запрос длиной до 200 символов",
+        ));
     }
     let normalized_query = normalize_search_query(query);
     if normalized_query.is_empty() {
-        return Err(api_error(StatusCode::BAD_REQUEST, "Поисковый запрос должен содержать буквы или цифры"));
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "Поисковый запрос должен содержать буквы или цифры",
+        ));
     }
     let compact_query = normalized_query.replace(' ', "");
     let limit = params.limit.unwrap_or(100).clamp(1, 200);
@@ -354,14 +360,14 @@ async fn search_offers(
             f64,
         ),
     >(&sql)
-        .bind(query)
+    .bind(query)
         .bind(&normalized_query)
         .bind(&compact_query)
         .bind(limit)
         .bind(offset)
-        .fetch_all(&state.db)
-        .await
-        .map_err(internal_error)?;
+    .fetch_all(&state.db)
+    .await
+    .map_err(internal_error)?;
 
     let items = rows
         .into_iter()
