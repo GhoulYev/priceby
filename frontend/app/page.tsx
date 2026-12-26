@@ -10,6 +10,7 @@ type Product = {
   lowest_price?: number | null;
   currency: string;
   offers_count: number;
+  image_url?: string | null;
 };
 
 type Source = {
@@ -31,6 +32,7 @@ type Offer = {
   currency: string;
   product_url: string;
   availability: "in_stock" | "out_of_stock" | "unknown";
+  image_url?: string | null;
   checked_at: string;
 };
 
@@ -42,6 +44,14 @@ function money(value: number, currency: string) {
     currency,
     maximumFractionDigits: 2
   }).format(value);
+}
+
+function ProductImage({ src, alt }: { src?: string | null; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    return <span className="image-placeholder" aria-label="Изображение недоступно">Нет фото</span>;
+  }
+  return <img className="product-image" src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
 }
 
 export default function Home() {
@@ -162,6 +172,7 @@ export default function Home() {
                   key={product.id}
                   onClick={() => showOffers(product)}
                 >
+                  <ProductImage src={product.image_url} alt={product.title} />
                   <span className="product-info">
                     <strong>{product.title}</strong>
                     <small>{[product.brand, product.model].filter(Boolean).join(" · ") || `${product.offers_count} предложений`}</small>
@@ -192,6 +203,7 @@ export default function Home() {
             <div className="offer-list">
               {offers.map(offer => (
                 <div className="offer" key={offer.id}>
+                  <div className="offer-image-wrap"><ProductImage src={offer.image_url} alt={selected.title} /></div>
                   <div>
                     <strong>{offer.store_name}</strong>
                     <small>{offer.store_domain} · {offer.availability === "in_stock" ? "В наличии" : offer.availability === "out_of_stock" ? "Нет в наличии" : "Наличие уточняется"}</small>
@@ -206,7 +218,13 @@ export default function Home() {
         </section>
       )}
 
-      <footer>PriceBY · Поиск и сравнение цен</footer>
+      <footer>
+        <p>PriceBY — независимый бесплатный поисковый проект. Мы не продаём товары и не принимаем оплату.</p>
+        <nav className="footer-links" aria-label="Информация о проекте">
+          <a href="/about">О проекте</a><a href="/terms">Условия использования</a><a href="/privacy">Конфиденциальность</a><a href="/copyright">Авторские права</a>
+        </nav>
+        <small>Цены, наличие и изображения предоставляются для ознакомления. Проверяйте информацию на сайте продавца.</small>
+      </footer>
     </main>
   );
 }
