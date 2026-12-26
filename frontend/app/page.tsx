@@ -2,16 +2,20 @@
 
 import { FormEvent, useEffect, useState } from "react";
 
-type Product = {
+type Offer = {
   id: string;
+  product_id: string;
   title: string;
   brand?: string | null;
   model?: string | null;
-  lowest_price?: number | null;
+  store_name: string;
+  store_domain: string;
+  price: number;
   currency: string;
-  offers_count: number;
+  product_url: string;
+  availability: "in_stock" | "out_of_stock" | "unknown";
   image_url?: string | null;
-  image_source?: string | null;
+  checked_at: string;
 };
 
 type Source = {
@@ -25,16 +29,10 @@ type Source = {
   last_error: string | null;
 };
 
-type Offer = {
-  id: string;
-  store_name: string;
-  store_domain: string;
-  price: number;
-  currency: string;
-  product_url: string;
-  availability: "in_stock" | "out_of_stock" | "unknown";
-  image_url?: string | null;
-  checked_at: string;
+type UsdRate = {
+  usd_to_byn: number;
+  date: string;
+  source: string;
 };
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
@@ -43,7 +41,7 @@ function money(value: number, currency: string) {
   return new Intl.NumberFormat("ru-BY", {
     style: "currency",
     currency,
-    maximumFractionDigits: 2
+    maximumFractionDigits: currency === "USD" ? 2 : 2
   }).format(value);
 }
 
@@ -55,14 +53,20 @@ function ProductImage({ src, alt }: { src?: string | null; alt: string }) {
   return <img className="product-image" src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
 }
 
+function availabilityLabel(value: Offer["availability"]) {
+  if (value === "in_stock") return "В наличии";
+  if (value === "out_of_stock") return "Нет в наличии";
+  return "Наличие уточняется";
+}
+
 export default function Home() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("relevance");
-  const [products, setProducts] = useState<Product[]>([]);
-  const [total, setTotal] = useState(0);
-  const [selected, setSelected] = useState<Product | null>(null);
   const [offers, setOffers] = useState<Offer[]>([]);
+  const [total, setTotal] = useState(0);
   const [sources, setSources] = useState<Source[]>([]);
+  const [rate, setRate] = useState<UsdRate | null>(null);
+  const [rateError, setRateError] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [searched, setSearched] = useState(false);
@@ -73,49 +77,45 @@ export default function Home() {
     if (!q) return;
     setLoading(true);
     setError("");
-    setSelected(null);
-    setOffers([]);
     setSearched(true);
     try {
       const response = await fetch(
-        `${API}/api/v1/search?q=${encodeURIComponent(q)}&sort=${sort}&limit=50`
+        \`${API}/api/v1/search/offers?q=\${encodeURIComponent(q)}&sort=\${sort}&limit=200\`
       );
-      if (!response.ok) throw new Error("Не удалось выполнить поиск");
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error || "Не удалось выполнить поиск");
+      }
       const data = await response.json();
-      setProducts(data.items ?? []);
+      setOffers(data.items ?? []);
       setTotal(data.total ?? 0);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Ошибка соединения с сервером");
-      setProducts([]);
+      setOffers([]);
       setTotal(0);
     } finally {
       setLoading(false);
     }
   }
 
-  async function showOffers(product: Product) {
-    setSelected(product);
-    setOffers([]);
-    setError("");
-    try {
-      const response = await fetch(`${API}/api/v1/products/${product.id}/offers`);
-      if (!response.ok) throw new Error("Не удалось загрузить предложения");
-      setOffers(await response.json());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка загрузки предложений");
-    }
-  }
-
   useEffect(() => {
-    fetch(`${API}/api/v1/sources`)
+    fetch(\`${API}/api/v1/sources\`)
       .then(response => response.ok ? response.json() : [])
       .then(data => setSources(Array.isArray(data) ? data : []))
       .catch(() => setSources([]));
+
+    fetch(\`${API}/api/v1/rates/usd\`)
+      .then(response => {
+        if (!response.ok) throw new Error("Курс Нацбанка временно недоступен");
+        return response.json();
+      })
+      .then(data => setRate(data))
+      .catch(e => setRateError(e instanceof Error ? e.message : "Курс USD недоступен"));
   }, []);
 
   useEffect(() => {
     if (searched) search();
-    // Re-run search only when the sort changes.
+    // Re-run the current query only when the sort changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sort]);
 
@@ -128,17 +128,20 @@ export default function Home() {
 
       <section className="hero">
         <h1>Найди дешевле.</h1>
-        <p>Один поиск — предложения магазинов Беларуси.</p>
+        <p>Один поиск — все найденные предложения магазинов Беларуси.</p>
         <form className="search" onSubmit={search}>
           <input
             value={query}
             onChange={e => setQuery(e.target.value)}
-            placeholder="Например, Apple iPhone 17 Pro 256GB"
+            placeholder="Например, RTX 3070 или Apple iPhone 17 Pro"
             aria-label="Поиск товаров"
           />
           <button disabled={loading || !query.trim()}>{loading ? "Ищем…" : "Найти"}</button>
         </form>
-        <div className="hint">Поиск по названию, бренду и модели</div>
+        <div className="hint">Поиск по названию, бренду и модели · предложения сгруппированы по магазинам</div>
+        <div className="rate-status">
+          {rate ? <>1 USD = {money(rate.usd_to_byn, "BYN")} · курс Нацбанка на {new Date(rate.date).toLocaleDateString("ru-BY")}</> : rateError || "Загружаем официальный курс USD…"}
+        </div>
         {sources.length > 0 && (
           <div className="source-status" aria-live="polite">
             Источники данных: {sources.filter(source => source.is_active && !source.requires_partner_access).length} активных из {sources.length}
@@ -153,8 +156,8 @@ export default function Home() {
         <section className="results">
           <div className="section-head">
             <div>
-              <h2>Результаты поиска</h2>
-              <span>{total} товаров</span>
+              <h2>Предложения магазинов</h2>
+              <span>{total} вариантов покупки</span>
             </div>
             <select value={sort} onChange={e => setSort(e.target.value)} aria-label="Сортировка">
               <option value="relevance">По релевантности</option>
@@ -163,62 +166,35 @@ export default function Home() {
             </select>
           </div>
 
-          {products.length === 0 && !loading ? (
-            <div className="empty">Ничего не найдено. Попробуйте изменить запрос.</div>
-          ) : (
-            <div className="product-list">
-              {products.map(product => (
-                <button
-                  className={`product ${selected?.id === product.id ? "active" : ""}`}
-                  key={product.id}
-                  onClick={() => showOffers(product)}
-                >
-                  <span className="product-visual">
-                    <ProductImage src={product.image_url} alt={product.title} />
-                    {product.image_source && <small className="image-source">Фото: {product.image_source}</small>}
-                  </span>
-                  <span className="product-info">
-                    <strong>{product.title}</strong>
-                    <small>{[product.brand, product.model].filter(Boolean).join(" · ") || `${product.offers_count} предложений`}</small>
-                  </span>
-                  <span className="product-price">
-                    <strong>{product.lowest_price == null ? "Нет цены" : money(product.lowest_price, product.currency)}</strong>
-                    <small>{product.offers_count} предложений</small>
-                  </span>
-                </button>
-              ))}
+          {offers.length === 0 && !loading ? (
+            <div className="empty">
+              <strong>Предложений пока не найдено.</strong>
+              <p>Попробуйте другое название или модель. Результаты зависят от подключённых источников и доступности товарных данных.</p>
             </div>
-          )}
-        </section>
-      )}
-
-      {selected && (
-        <section className="offers">
-          <div className="section-head">
-            <div>
-              <h2>{selected.title}</h2>
-              <span>Цены в магазинах</span>
-            </div>
-            <button className="text-button" onClick={() => setSelected(null)}>Закрыть</button>
-          </div>
-          {offers.length === 0 ? (
-            <div className="empty">Для этого товара пока нет активных предложений.</div>
           ) : (
             <div className="offer-list">
               {offers.map(offer => (
-                <div className="offer" key={offer.id}>
-                  <div className="offer-image-wrap"><ProductImage src={offer.image_url} alt={selected.title} /></div>
-                  <div>
-                    <strong>{offer.store_name}</strong>
-                    <small>{offer.store_domain} · {offer.availability === "in_stock" ? "В наличии" : offer.availability === "out_of_stock" ? "Нет в наличии" : "Наличие уточняется"}</small>
-                    <small>Обновлено: {new Date(offer.checked_at).toLocaleString("ru-RU")}</small>
+                <article className="offer" key={offer.id}>
+                  <div className="offer-image-wrap">
+                    <ProductImage src={offer.image_url} alt={offer.title} />
                   </div>
-                  <strong className="offer-price">{money(offer.price, offer.currency)}</strong>
-                  <a href={offer.product_url} target="_blank" rel="noreferrer">В магазин</a>
-                </div>
+                  <div className="offer-details">
+                    <strong className="offer-title">{offer.title}</strong>
+                    {(offer.brand || offer.model) && <small>{[offer.brand, offer.model].filter(Boolean).join(" · ")}</small>}
+                    <small className="store-name">{offer.store_name} · {offer.store_domain}</small>
+                    <small className={offer.availability === "in_stock" ? "availability in-stock" : "availability"}>{availabilityLabel(offer.availability)}</small>
+                    <small className="updated-at">Обновлено: {new Date(offer.checked_at).toLocaleString("ru-BY")}</small>
+                  </div>
+                  <div className="offer-prices">
+                    <strong>{money(offer.price, "BYN")}</strong>
+                    {rate && <span>{money(offer.price / rate.usd_to_byn, "USD")}</span>}
+                  </div>
+                  <a className="store-button" href={offer.product_url} target="_blank" rel="noopener noreferrer">Перейти в магазин</a>
+                </article>
               ))}
             </div>
           )}
+          {total > offers.length && <p className="more-hint">Показано {offers.length} из {total}. Уточните запрос, чтобы сузить результаты.</p>}
         </section>
       )}
 
