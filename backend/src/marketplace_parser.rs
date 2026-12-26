@@ -794,7 +794,8 @@ mod tests {
     #[test]
     fn parses_visible_price_with_belarusian_currency_sign() {
         let html = r#"<html><body><h1>Шкаф Black Red White Индиана JSZF 2d2s</h1><p>477,87 Ҕ</p></body></html>"#;
-        let offers = parse_product_page(html, "https://www.21vek.by/cupboards/product.html").unwrap();
+        let offers =
+            parse_product_page(html, "https://www.21vek.by/cupboards/product.html").unwrap();
         assert_eq!(offers.len(), 1);
         assert_eq!(offers[0].price, 477.87);
         assert_eq!(offers[0].currency, "BYN");
