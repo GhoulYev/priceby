@@ -182,7 +182,8 @@ pub fn parse_product_page(
                             || lower.contains("out of stock")
                         {
                             "out_of_stock"
-                        } else if lower.contains("в наличии") || lower.contains("есть в наличии") {
+                        } else if lower.contains("в наличии") || lower.contains("есть в наличии")
+                        {
                             "in_stock"
                         } else {
                             "unknown"
@@ -312,7 +313,6 @@ pub async fn import_configured_pages(
     Ok(imported)
 }
 
-
 fn robots_pattern_matches(pattern: &str, path: &str) -> bool {
     if pattern.is_empty() {
         return false;
@@ -385,7 +385,9 @@ fn robots_path_allowed(rules: &[(bool, String)], page: &Url) -> bool {
     let path = format!(
         "{}{}",
         page.path(),
-        page.query().map(|query| format!("?{query}")).unwrap_or_default()
+        page.query()
+            .map(|query| format!("?{query}"))
+            .unwrap_or_default()
     );
     let mut matched: Option<(usize, bool)> = None;
     for (allow, pattern) in rules {
@@ -417,11 +419,9 @@ async fn import_offer(
     }
 
     let mut tx = pool.begin().await?;
-    let product_id: uuid::Uuid = if let Some(gtin) = item
-        .gtin
-        .as_deref()
-        .filter(|value| value.chars().all(|c| c.is_ascii_digit()) && (8..=14).contains(&value.len()))
-    {
+    let product_id: uuid::Uuid = if let Some(gtin) = item.gtin.as_deref().filter(|value| {
+        value.chars().all(|c| c.is_ascii_digit()) && (8..=14).contains(&value.len())
+    }) {
         if let Some(id) = sqlx::query_scalar("SELECT id FROM products WHERE gtin = $1")
             .bind(gtin)
             .fetch_optional(&mut *tx)
@@ -687,7 +687,7 @@ pub async fn refresh_schema_sources(pool: &PgPool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_product_page, robots_pattern_matches, robots_path_allowed};
+    use super::{parse_product_page, robots_path_allowed, robots_pattern_matches};
     use reqwest::Url;
 
     #[test]
@@ -709,11 +709,9 @@ mod tests {
     #[test]
     fn parses_visible_product_price_without_json_ld() {
         let html = r#"<html><body><h1>Apple iPhone 14 128GB</h1><p>4 184,60 р.руб.</p><p>В наличии</p></body></html>"#;
-        let offers = parse_product_page(
-            html,
-            "https://www.cybermarket.by/mobile/apple/iphone14128y",
-        )
-        .unwrap();
+        let offers =
+            parse_product_page(html, "https://www.cybermarket.by/mobile/apple/iphone14128y")
+                .unwrap();
         assert_eq!(offers.len(), 1);
         assert_eq!(offers[0].title, "Apple iPhone 14 128GB");
         assert_eq!(offers[0].price, 4184.60);
