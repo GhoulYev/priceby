@@ -6,6 +6,9 @@
 
 ## Current capabilities
 
+- Search results are offer-first: a query returns matching active merchant offers directly, sorted by relevance or price, with direct merchant product links.
+- USD equivalents are calculated from the official BYN/USD rate published by the National Bank of the Republic of Belarus. The API caches the rate for one hour and exposes its date and source.
+
 - Import product offers from authorized YML/XML merchant feeds.
 - Parse Schema.org JSON-LD product pages (`Product`, `Offer`, and `AggregateOffer`).
 - Restrict page fetching to HTTPS and the configured merchant domain; redirects are disabled.
@@ -14,10 +17,21 @@
 - Refresh configured sources in the background every 30 minutes.
 - Discover product pages from configured merchant sitemaps, obey each host's `robots.txt`, and throttle page requests.
 - Parse Schema.org JSON-LD first, with a conservative visible-price fallback for stores that omit JSON-LD.
+- External product image URLs extracted from Schema.org `Product.image` and exposed by the API; image files are loaded directly by the visitor's browser from the merchant/CDN and are not downloaded or stored by PriceBY.
 - Source diagnostics API: `GET /api/v1/sources`.
-- Search API: `GET /api/v1/search?q=...`.
+- Product search API: `GET /api/v1/search?q=...`.
+- Offer-first search API: `GET /api/v1/search/offers?q=...` returns each matching active store offer with product name, store, BYN price, availability, image URL and purchase link.
+- Official USD exchange rate: `GET /api/v1/rates/usd` reads the National Bank of Belarus API and caches the result for one hour.
 - Product offers API: `GET /api/v1/products/{id}/offers`.
 - Health endpoint: `GET /health`.
+
+## Project model
+
+PriceBY is a free, independent, non-commercial search and comparison project. It does not sell goods, accept orders or payments, arrange delivery, charge merchants for placement, or earn commissions. Purchases take place on the merchant's own website. Displayed prices, availability and images are informational and should be verified with the seller.
+
+Product image URLs are external references. The backend stores the URL only; it does not fetch or proxy image files. The browser requests images directly from merchant websites or their CDNs. Images are shown only when a source exposes an HTTPS image URL. A missing or unavailable image is replaced with a placeholder. External image availability, rights and terms remain the responsibility of the respective source/rightsholder; public accessibility alone does not grant a reuse licence.
+
+The frontend includes draft information pages at `/about`, `/terms`, `/privacy` and `/copyright`. The legal pages contain operator/contact placeholders and are not a substitute for review against the operator's actual jurisdiction and hosting configuration. Fill every placeholder before public launch.
 
 ## Technology
 
@@ -41,7 +55,7 @@
 | iCenter | Public product sitemap + individual Apple product pages | Pilot connector enabled; direct iPhone 14 product URLs plus filtered sitemap import. robots.txt allows these product paths; terms still need confirmation. |
 | E-mall.by | Partner feed / API | Candidate only; an agreed format is required |
 
-Partner-only candidate sources are disabled by default. Cyber Market and iCenter are the first low-rate pilots because they publish product URLs in public sitemaps and their current robots.txt files do not disallow the product-page paths used by the connectors. This technical crawl check is not a legal license or a substitute for reviewing each merchant's current terms. Confirm permission with the merchant before commercial use and disable the source immediately if requested. The crawler reads only same-host HTTPS product URLs listed in the configured sitemap, checks robots.txt, waits at least 1.2 seconds between product requests, and stops on HTTP 401/403/429/451 and server errors. It does not use search endpoints, login, CAPTCHA, proxy rotation, anti-bot bypass, or internal APIs.
+Partner-only candidate sources are disabled by default. Cyber Market and iCenter are the first low-rate pilots because they publish product URLs in public sitemaps and their current robots.txt files do not disallow the product-page paths used by the connectors. This technical crawl check is not a legal license or a substitute for reviewing each merchant's current terms. Review the merchant's terms and applicable rights before enabling a source, even for this free project, and disable the source immediately if requested. The crawler reads only same-host HTTPS product URLs listed in the configured sitemap, checks robots.txt, waits at least 1.2 seconds between product requests, and stops on HTTP 401/403/429/451 and server errors. It does not use search endpoints, login, CAPTCHA, proxy rotation, anti-bot bypass, or internal APIs.
 
 ## Run locally with Docker Compose
 
@@ -72,6 +86,8 @@ Partner-only candidate sources are disabled by default. Cyber Market and iCenter
    - Source status: <http://localhost:8080/api/v1/sources>
 
 The API applies SQL migrations during startup. PostgreSQL is bound to localhost and is not exposed to the public network by default. `NEXT_PUBLIC_API_URL` is embedded into the frontend at build time; set it in `.env` before building when deploying to a remote host.
+
+Only the explicitly configured pilot connectors are active by default. At the time of this revision, these are Cyber Market and iCenter; candidate sources requiring partner access remain disabled. Therefore search coverage is limited to products actually imported from enabled sources and is not a complete catalogue of every Belarusian shop. Do not enable a merchant source without confirming that its feed/API or page access is permitted.
 
 The first source sweep starts about 10 seconds after API startup. The Cyber Market pilot processes up to 150 product pages per cycle with a 1.2-second minimum delay, so initial catalogue population is gradual. Check `/api/v1/sources` and `docker compose logs -f api` to see import progress and errors.
 
@@ -138,4 +154,4 @@ GitHub Actions runs Rust formatting, compilation checks, unit tests, and a front
 
 ## License
 
-No open-source license has been selected yet. Unless a license is added, standard copyright applies and reuse is not automatically permitted.
+The PriceBY source code is licensed under the MIT License; see [`LICENSE`](LICENSE). The license applies to the project's code and documentation authored for this repository. It does not grant rights to third-party merchant product data, trademarks, photographs, logos, or other external content.

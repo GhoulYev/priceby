@@ -20,6 +20,7 @@ pub struct ParsedMarketplaceOffer {
     pub currency: String,
     pub product_url: String,
     pub availability: String,
+    pub image_url: Option<String>,
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
@@ -29,6 +30,31 @@ fn text(value: Option<&Value>) -> Option<String> {
         Value::Object(o) => o.get("name").and_then(|v| text(Some(v))),
         _ => None,
     }
+}
+
+fn external_image_url(value: Option<&Value>, base: &Url) -> Option<String> {
+    let candidate = match value? {
+        Value::String(value) => Some(value.as_str()),
+        Value::Object(object) => object
+            .get("url")
+            .or_else(|| object.get("@id"))
+            .and_then(Value::as_str),
+        Value::Array(values) => {
+            return values
+                .iter()
+                .find_map(|value| external_image_url(Some(value), base));
+        }
+        _ => None,
+    }?;
+    let url = base.join(candidate).ok()?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    Some(url.to_string())
 }
 
 fn type_is_product(v: &Value) -> bool {
@@ -112,6 +138,7 @@ pub fn parse_product_page(
         };
         let brand = text(product.get("brand"));
         let model = text(product.get("model").or_else(|| product.get("mpn")));
+        let image_url = external_image_url(product.get("image"), &base);
         let gtin = ["gtin", "gtin13", "gtin14", "gtin12", "gtin8", "barcode"]
             .iter()
             .find_map(|k| text(product.get(*k)));
@@ -153,6 +180,7 @@ pub fn parse_product_page(
                 currency,
                 product_url: url.to_string(),
                 availability: availability(offer.get("availability")).to_owned(),
+                image_url: image_url.clone(),
             });
         }
     }
@@ -212,6 +240,19 @@ pub fn parse_product_page(
                             currency: "BYN".to_owned(),
                             product_url: base.to_string(),
                             availability: stock.to_owned(),
+                            image_url: document
+                                .select(
+                                    &Selector::parse("meta[property='og:image']")
+                                        .expect("valid meta selector"),
+                                )
+                                .next()
+                                .and_then(|node| node.value().attr("content"))
+                                .and_then(|value| {
+                                    external_image_url(
+                                        Some(&Value::String(value.to_owned())),
+                                        &base,
+                                    )
+                                }),
                         });
                     }
                 }
@@ -305,13 +346,14 @@ pub async fn import_configured_pages(
                     .fetch_one(&mut *tx).await?
             };
             sqlx::query(r#"INSERT INTO offers
-                (product_id,store_id,external_id,price,currency,product_url,availability,is_active,checked_at,updated_at)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,TRUE,NOW(),NOW())
+                (product_id,store_id,external_id,price,currency,product_url,availability,image_url,is_active,checked_at,updated_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,NOW(),NOW())
                 ON CONFLICT (store_id,external_id) DO UPDATE SET product_id=EXCLUDED.product_id,
                 price=EXCLUDED.price,currency=EXCLUDED.currency,product_url=EXCLUDED.product_url,
-                availability=EXCLUDED.availability,is_active=TRUE,checked_at=NOW(),updated_at=NOW()"#)
+                availability=EXCLUDED.availability,image_url=COALESCE(EXCLUDED.image_url,offers.image_url),
+                is_active=TRUE,checked_at=NOW(),updated_at=NOW()"#)
                 .bind(product_id).bind(store_id).bind(&item.external_id).bind(item.price).bind(&item.currency)
-                .bind(&item.product_url).bind(&item.availability).execute(&mut *tx).await?;
+                .bind(&item.product_url).bind(&item.availability).bind(&item.image_url).execute(&mut *tx).await?;
             tx.commit().await?;
             imported += 1;
         }
@@ -720,6 +762,7 @@ mod tests {
         let html = r#"<html><script type="application/ld+json">
         {"@context":"https://schema.org","@type":"Product","name":"Phone X",
          "sku":"abc-1","brand":{"@type":"Brand","name":"Brand"},"gtin13":"1234567890123",
+         "image":"/images/phone-x.jpg",
          "offers":{"@type":"Offer","price":"1299.90","priceCurrency":"BYN",
          "availability":"https://schema.org/InStock","url":"https://shop.by/p/1"}}
         </script></html>"#;
@@ -729,6 +772,10 @@ mod tests {
         assert_eq!(offers[0].price, 1299.90);
         assert_eq!(offers[0].availability, "in_stock");
         assert_eq!(offers[0].gtin.as_deref(), Some("1234567890123"));
+        assert_eq!(
+            offers[0].image_url.as_deref(),
+            Some("https://shop.by/images/phone-x.jpg")
+        );
     }
 
     #[test]

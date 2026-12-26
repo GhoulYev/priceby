@@ -11,20 +11,29 @@ struct FeedOffer {
     model: Option<String>,
     gtin: Option<String>,
     url: String,
+    image_url: Option<String>,
     price: f64,
     currency: String,
     available: Option<bool>,
 }
 
 fn normalize(input: &str) -> String {
-    input
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut normalized = String::new();
+    let mut previous_is_alpha = false;
+    for character in input.to_lowercase().chars() {
+        if character.is_alphanumeric() {
+            let is_alpha = character.is_alphabetic();
+            if !normalized.is_empty() && is_alpha != previous_is_alpha {
+                normalized.push(' ');
+            }
+            normalized.push(character);
+            previous_is_alpha = is_alpha;
+        } else {
+            normalized.push(' ');
+            previous_is_alpha = false;
+        }
+    }
+    normalized.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn text_of(xml: &str, tag: &str) -> Option<String> {
@@ -82,6 +91,7 @@ fn parse_yml(xml: &str) -> anyhow::Result<Vec<FeedOffer>> {
                             gtin: text_of(&current, "barcode")
                                 .or_else(|| text_of(&current, "gtin")),
                             url,
+                            image_url: text_of(&current, "picture"),
                             price,
                             currency: text_of(&current, "currencyId")
                                 .unwrap_or_else(|| "BYN".into()),
@@ -150,6 +160,26 @@ pub async fn import_store_feed(
     let mut imported = 0usize;
 
     for item in offers {
+        let image_url = item.image_url.as_deref().and_then(|value| {
+            let url = parsed_feed_url.join(value).ok()?;
+            if url.scheme() != "https"
+                || url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+            {
+                return None;
+            }
+            Some(url.to_string())
+        });
+        let product_url = parsed_feed_url.join(&item.url).ok().filter(|url| {
+            url.scheme() == "https"
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+        });
+        let Some(product_url) = product_url else {
+            continue;
+        };
         let title = item.name.trim();
         let brand = item.vendor.as_deref().filter(|v| !v.trim().is_empty());
         let model = item.model.as_deref().filter(|v| !v.trim().is_empty());
@@ -226,14 +256,15 @@ pub async fn import_store_feed(
         sqlx::query(
             r#"
             INSERT INTO offers
-                (product_id, store_id, external_id, price, currency, product_url, availability, is_active, checked_at, updated_at, last_seen_run)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE, $8, $8, $9)
+                (product_id, store_id, external_id, price, currency, product_url, availability, image_url, is_active, checked_at, updated_at, last_seen_run)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9, $9, $10)
             ON CONFLICT (store_id, external_id) DO UPDATE SET
                 product_id = EXCLUDED.product_id,
                 price = EXCLUDED.price,
                 currency = EXCLUDED.currency,
                 product_url = EXCLUDED.product_url,
                 availability = EXCLUDED.availability,
+                image_url = COALESCE(EXCLUDED.image_url, offers.image_url),
                 is_active = TRUE,
                 checked_at = EXCLUDED.checked_at,
                 updated_at = EXCLUDED.updated_at,
@@ -245,8 +276,9 @@ pub async fn import_store_feed(
         .bind(&item.external_id)
         .bind(item.price)
         .bind(item.currency.to_uppercase())
-        .bind(&item.url)
+        .bind(product_url.as_str())
         .bind(availability)
+        .bind(image_url)
         .bind(Utc::now())
         .bind(run_id)
         .execute(&mut *tx)
@@ -296,7 +328,13 @@ pub async fn refresh_all_feeds(pool: &PgPool) {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_yml;
+    use super::{normalize, parse_yml};
+
+    #[test]
+    fn splits_letters_and_digits_for_searchable_model_names() {
+        assert_eq!(normalize("GeForce RTX3070 Ti"), "geforce rtx 3070 ti");
+        assert_eq!(normalize("iPhone17Pro"), "iphone 17 pro");
+    }
 
     #[test]
     fn parses_basic_yml_offer() {
@@ -305,6 +343,7 @@ mod tests {
           <shop><offers>
             <offer id="sku-1" available="true">
               <url>https://shop.by/item/1</url>
+              <picture>https://cdn.shop.by/images/sku-1.jpg</picture>
               <price>123.45</price>
               <currencyId>BYN</currencyId>
               <name>Телефон &amp; аксессуары</name>
@@ -318,6 +357,10 @@ mod tests {
         assert_eq!(offers[0].external_id, "sku-1");
         assert_eq!(offers[0].name, "Телефон & аксессуары");
         assert_eq!(offers[0].price, 123.45);
+        assert_eq!(
+            offers[0].image_url.as_deref(),
+            Some("https://cdn.shop.by/images/sku-1.jpg")
+        );
         assert_eq!(offers[0].available, Some(true));
     }
 
