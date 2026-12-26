@@ -175,9 +175,8 @@ pub fn parse_product_page(
                 }
             }
             // Accept only an amount explicitly followed by a BYN marker.
-            let price_re = regex::Regex::new(
-                r"(?i)([0-9][0-9\s]*(?:[,.][0-9]{2})?)\s*(?:р\.?|руб\.?|byn)",
-            )?;
+            let price_re =
+                regex::Regex::new(r"(?i)([0-9][0-9\s]*(?:[,.][0-9]{2})?)\s*(?:р\.?|руб\.?|byn)")?;
             if let Some(raw_price) = price_re.captures(&page_text).and_then(|c| c.get(1)) {
                 let normalized = raw_price
                     .as_str()
@@ -747,11 +746,8 @@ mod tests {
     #[test]
     fn parses_price_from_seo_description() {
         let html = r#"<html><head><meta name="description" content="Купить Apple iPhone 14 по цене 1730 BYN"/></head><body><h1>Apple iPhone 14 128GB (желтый)</h1></body></html>"#;
-        let offers = parse_product_page(
-            html,
-            "https://i-center.by/apple-iphone-14-128gb-zheltyj",
-        )
-        .unwrap();
+        let offers =
+            parse_product_page(html, "https://i-center.by/apple-iphone-14-128gb-zheltyj").unwrap();
         assert_eq!(offers.len(), 1);
         assert_eq!(offers[0].title, "Apple iPhone 14 128GB (желтый)");
         assert_eq!(offers[0].price, 1730.0);
