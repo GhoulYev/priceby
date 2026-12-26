@@ -171,6 +171,15 @@ pub async fn import_store_feed(
             }
             Some(url.to_string())
         });
+        let product_url = parsed_feed_url.join(&item.url).ok().filter(|url| {
+            url.scheme() == "https"
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+        });
+        let Some(product_url) = product_url else {
+            continue;
+        };
         let title = item.name.trim();
         let brand = item.vendor.as_deref().filter(|v| !v.trim().is_empty());
         let model = item.model.as_deref().filter(|v| !v.trim().is_empty());
@@ -267,7 +276,7 @@ pub async fn import_store_feed(
         .bind(&item.external_id)
         .bind(item.price)
         .bind(item.currency.to_uppercase())
-        .bind(&item.url)
+        .bind(product_url.as_str())
         .bind(availability)
         .bind(image_url)
         .bind(Utc::now())
