@@ -165,9 +165,8 @@ pub fn parse_product_page(
         {
             // Some stores omit JSON-LD. Accept only a visible amount explicitly marked as BYN.
             let body_text = document.root_element().text().collect::<Vec<_>>().join(" ");
-            let price_re = regex::Regex::new(
-                r"(?i)([0-9][0-9\s]*[,.][0-9]{2})\s*(?:р\.?|руб\.?|byn)",
-            )?;
+            let price_re =
+                regex::Regex::new(r"(?i)([0-9][0-9\s]*[,.][0-9]{2})\s*(?:р\.?|руб\.?|byn)")?;
             if let Some(raw_price) = price_re.captures(&body_text).and_then(|c| c.get(1)) {
                 let normalized = raw_price
                     .as_str()
