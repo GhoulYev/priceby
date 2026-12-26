@@ -361,10 +361,10 @@ async fn search_offers(
         ),
     >(&sql)
     .bind(query)
-        .bind(&normalized_query)
-        .bind(&compact_query)
-        .bind(limit)
-        .bind(offset)
+    .bind(&normalized_query)
+    .bind(&compact_query)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(&state.db)
     .await
     .map_err(internal_error)?;
