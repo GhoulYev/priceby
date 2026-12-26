@@ -4,10 +4,11 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{postgres::PgPoolOptions, PgPool};
-use std::{env, net::SocketAddr};
+use std::{env, net::SocketAddr, sync::Arc};
+use tokio::sync::RwLock;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use uuid::Uuid;
 mod feed_import;
@@ -16,6 +17,32 @@ mod marketplace_parser;
 #[derive(Clone)]
 struct AppState {
     db: PgPool,
+    http: reqwest::Client,
+    rate_cache: Arc<RwLock<Option<CachedUsdRate>>>,
+}
+
+#[derive(Clone)]
+struct CachedUsdRate {
+    usd_to_byn: f64,
+    date: String,
+    fetched_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+struct NbrbRate {
+    #[serde(rename = "Cur_OfficialRate")]
+    official_rate: f64,
+    #[serde(rename = "Cur_Scale")]
+    scale: f64,
+    #[serde(rename = "Date")]
+    date: String,
+}
+
+#[derive(Serialize)]
+struct UsdRateResponse {
+    usd_to_byn: f64,
+    date: String,
+    source: &'static str,
 }
 
 #[derive(Serialize)]
@@ -62,6 +89,30 @@ struct SearchResponse {
     query: String,
     total: i64,
     items: Vec<ProductResult>,
+}
+
+#[derive(Serialize)]
+struct OfferSearchResult {
+    id: Uuid,
+    product_id: Uuid,
+    title: String,
+    brand: Option<String>,
+    model: Option<String>,
+    store_name: String,
+    store_domain: String,
+    price: f64,
+    currency: String,
+    product_url: String,
+    availability: String,
+    image_url: Option<String>,
+    checked_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+struct OfferSearchResponse {
+    query: String,
+    total: i64,
+    items: Vec<OfferSearchResult>,
 }
 
 #[derive(Serialize)]
@@ -205,6 +256,184 @@ async fn search(
     }))
 }
 
+async fn search_offers(
+    State(state): State<AppState>,
+    Query(params): Query<SearchParams>,
+) -> Result<Json<OfferSearchResponse>, (StatusCode, Json<ErrorResponse>)> {
+    let query = params.q.trim();
+    if query.is_empty() || query.len() > 200 {
+        return Err(api_error(StatusCode::BAD_REQUEST, "Укажите поисковый запрос длиной до 200 символов"));
+    }
+    let normalized_query = normalize_search_query(query);
+    let limit = params.limit.unwrap_or(100).clamp(1, 200);
+    let offset = params.offset.unwrap_or(0).max(0);
+    let sort = params.sort.as_deref().unwrap_or("relevance");
+    let order_by = match sort {
+        "price_asc" => "o.price ASC, relevance DESC, p.title ASC",
+        "price_desc" => "o.price DESC, relevance DESC, p.title ASC",
+        _ => "relevance DESC, o.price ASC, p.title ASC",
+    };
+
+    let total: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)::bigint
+        FROM products p
+        JOIN offers o ON o.product_id = p.id AND o.is_active = TRUE AND o.currency = 'BYN'
+        WHERE p.search_vector @@ websearch_to_tsquery('simple', $1)
+           OR p.normalized_title % $2
+           OR p.normalized_title ILIKE '%' || $2 || '%'
+           OR NOT EXISTS (
+               SELECT 1 FROM unnest(string_to_array($2, ' ')) AS token
+               WHERE length(token) > 1
+                 AND p.normalized_title NOT ILIKE '%' || token || '%'
+           )
+        "#,
+    )
+    .bind(query)
+    .bind(&normalized_query)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal_error)?;
+
+    let sql = format!(
+        r#"
+        SELECT o.id, p.id, p.title, p.brand, p.model, s.name, s.domain,
+               o.price::float8, o.currency, o.product_url, o.availability,
+               COALESCE(o.image_url, (
+                   SELECT oi.image_url FROM offers oi
+                   WHERE oi.product_id = p.id AND oi.is_active = TRUE
+                     AND oi.currency = 'BYN' AND oi.image_url IS NOT NULL
+                   ORDER BY oi.price ASC LIMIT 1
+               )) AS image_url,
+               o.checked_at,
+               (
+                   ts_rank(p.search_vector, websearch_to_tsquery('simple', $1))
+                   + similarity(p.normalized_title, $2)
+               )::float8 AS relevance
+        FROM products p
+        JOIN offers o ON o.product_id = p.id
+        JOIN stores s ON s.id = o.store_id
+        WHERE o.is_active = TRUE AND o.currency = 'BYN'
+          AND (
+               p.search_vector @@ websearch_to_tsquery('simple', $1)
+               OR p.normalized_title % $2
+               OR p.normalized_title ILIKE '%' || $2 || '%'
+               OR NOT EXISTS (
+                   SELECT 1 FROM unnest(string_to_array($2, ' ')) AS token
+                   WHERE length(token) > 1
+                     AND p.normalized_title NOT ILIKE '%' || token || '%'
+               )
+          )
+        ORDER BY {order_by}
+        LIMIT $3 OFFSET $4
+        "#
+    );
+
+    let rows = sqlx::query_as::<_, (
+        Uuid, Uuid, String, Option<String>, Option<String>, String, String,
+        f64, String, String, String, Option<String>, DateTime<Utc>, f64,
+    )>(&sql)
+        .bind(query)
+        .bind(&normalized_query)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&state.db)
+        .await
+        .map_err(internal_error)?;
+
+    let items = rows.into_iter().map(|r| OfferSearchResult {
+        id: r.0,
+        product_id: r.1,
+        title: r.2,
+        brand: r.3,
+        model: r.4,
+        store_name: r.5,
+        store_domain: r.6,
+        price: r.7,
+        currency: r.8,
+        product_url: r.9,
+        availability: r.10,
+        image_url: r.11,
+        checked_at: r.12,
+    }).collect();
+
+    Ok(Json(OfferSearchResponse { query: query.to_string(), total, items }))
+}
+
+fn normalize_search_query(query: &str) -> String {
+    let mut normalized = String::new();
+    let mut previous_is_alpha = false;
+    for character in query.to_lowercase().chars() {
+        if character.is_alphanumeric() {
+            let is_alpha = character.is_alphabetic();
+            if !normalized.is_empty()
+                && is_alpha != previous_is_alpha
+                && (character.is_ascii_digit() || previous_is_alpha)
+            {
+                normalized.push(' ');
+            }
+            normalized.push(character);
+            previous_is_alpha = is_alpha;
+        } else {
+            normalized.push(' ');
+            previous_is_alpha = false;
+        }
+    }
+    normalized.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+async fn usd_rate(
+    State(state): State<AppState>,
+) -> Result<Json<UsdRateResponse>, (StatusCode, Json<ErrorResponse>)> {
+    if let Some(cached) = state.rate_cache.read().await.clone() {
+        if Utc::now() - cached.fetched_at < ChronoDuration::hours(1) {
+            return Ok(Json(UsdRateResponse {
+                usd_to_byn: cached.usd_to_byn,
+                date: cached.date,
+                source: "National Bank of the Republic of Belarus",
+            }));
+        }
+    }
+
+    let response = state.http
+        .get("https://api.nbrb.by/exrates/rates/USD?parammode=2")
+        .send().await
+        .and_then(reqwest::Response::error_for_status);
+    match response {
+        Ok(response) => {
+            let data = response.json::<NbrbRate>().await.map_err(internal_error)?;
+            if !data.official_rate.is_finite() || data.official_rate <= 0.0
+                || !data.scale.is_finite() || data.scale <= 0.0 {
+                return Err(api_error(StatusCode::BAD_GATEWAY, "Нацбанк вернул некорректный курс USD"));
+            }
+            let cached = CachedUsdRate {
+                usd_to_byn: data.official_rate / data.scale,
+                date: data.date,
+                fetched_at: Utc::now(),
+            };
+            *state.rate_cache.write().await = Some(cached.clone());
+            Ok(Json(UsdRateResponse {
+                usd_to_byn: cached.usd_to_byn,
+                date: cached.date,
+                source: "National Bank of the Republic of Belarus",
+            }))
+        }
+        Err(error) => {
+            if let Some(cached) = state.rate_cache.read().await.clone() {
+                tracing::warn!("NBRB rate request failed; returning cached rate: {error}");
+                Ok(Json(UsdRateResponse {
+                    usd_to_byn: cached.usd_to_byn,
+                    date: cached.date,
+                    source: "National Bank of the Republic of Belarus (cached)",
+                }))
+            } else {
+                tracing::error!("NBRB rate request failed: {error}");
+                Err(api_error(StatusCode::BAD_GATEWAY, "Не удалось получить официальный курс USD у Нацбанка"))
+            }
+        }
+    }
+}
+
 async fn sources(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<SourceStatus>>, (StatusCode, Json<ErrorResponse>)> {
@@ -337,10 +566,16 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    let state = AppState { db };
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .user_agent("PriceBY/0.1 (official exchange-rate lookup)")
+        .build()?;
+    let state = AppState { db, http, rate_cache: Arc::new(RwLock::new(None)) };
     let app = Router::new()
         .route("/health", get(health))
         .route("/api/v1/search", get(search))
+        .route("/api/v1/search/offers", get(search_offers))
+        .route("/api/v1/rates/usd", get(usd_rate))
         .route("/api/v1/sources", get(sources))
         .route("/api/v1/products/{id}/offers", get(product_offers))
         .with_state(state)
