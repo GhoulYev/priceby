@@ -66,3 +66,6 @@ footer { max-width: 850px; margin: 55px auto 0; padding-top: 18px; border-top: 1
   .offer { grid-template-columns: 1fr auto; gap: 10px; padding: 15px 13px; }
   .offer a { grid-column: 1 / -1; }
 }
+
+.source-status { margin-top: 12px; color: var(--muted); font-size: 12px; }
+.source-status span { color: #a45b20; }

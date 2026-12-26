@@ -66,6 +66,18 @@ struct ErrorResponse {
     error: String,
 }
 
+#[derive(Serialize)]
+struct SourceStatus {
+    name: String,
+    domain: String,
+    is_active: bool,
+    requires_partner_access: bool,
+    last_attempt_at: Option<DateTime<Utc>>,
+    last_success_at: Option<DateTime<Utc>>,
+    last_imported_count: i64,
+    last_error: Option<String>,
+}
+
 async fn health() -> Json<Health> {
     Json(Health { status: "ok" })
 }
@@ -184,6 +196,44 @@ async fn search(
     }))
 }
 
+async fn sources(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<SourceStatus>>, (StatusCode, Json<ErrorResponse>)> {
+    let rows = sqlx::query_as::<
+        _,
+        (
+            String,
+            String,
+            bool,
+            bool,
+            Option<DateTime<Utc>>,
+            Option<DateTime<Utc>>,
+            i64,
+            Option<String>,
+        ),
+    >(
+        "SELECT name, domain, is_active, requires_partner_access, last_attempt_at, last_success_at, last_imported_count, last_error FROM stores ORDER BY name",
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(internal_error)?;
+
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| SourceStatus {
+                name: row.0,
+                domain: row.1,
+                is_active: row.2,
+                requires_partner_access: row.3,
+                last_attempt_at: row.4,
+                last_success_at: row.5,
+                last_imported_count: row.6,
+                last_error: row.7,
+            })
+            .collect(),
+    ))
+}
+
 async fn product_offers(
     State(state): State<AppState>,
     Path(product_id): Path<Uuid>,
@@ -280,6 +330,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/health", get(health))
         .route("/api/v1/search", get(search))
+        .route("/api/v1/sources", get(sources))
         .route("/api/v1/products/{id}/offers", get(product_offers))
         .with_state(state)
         .layer(CorsLayer::permissive())

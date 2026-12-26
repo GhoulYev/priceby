@@ -6,7 +6,8 @@ use scraper::{Html, Selector};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
-use std::time::Duration;
+use std::{collections::HashSet, time::Duration};
+use tokio::time::sleep;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ParsedMarketplaceOffer {
@@ -155,6 +156,59 @@ pub fn parse_product_page(
             });
         }
     }
+    if result.is_empty() {
+        if let Some(title) = document
+            .select(&Selector::parse("h1").expect("valid selector"))
+            .next()
+            .map(|node| node.text().collect::<String>().trim().to_owned())
+            .filter(|value| !value.is_empty())
+        {
+            // Some stores omit JSON-LD. Accept only a visible amount explicitly marked as BYN.
+            let body_text = document.root_element().text().collect::<Vec<_>>().join(" ");
+            let price_re = regex::Regex::new(
+                r"(?i)([0-9][0-9\s\u{00a0}]*[,.][0-9]{2})\s*(?:р\.?|руб\.?|byn)",
+            )?;
+            if let Some(raw_price) = price_re.captures(&body_text).and_then(|c| c.get(1)) {
+                let normalized = raw_price
+                    .as_str()
+                    .replace(' ', "")
+                    .replace('\u{00a0}', "")
+                    .replace(',', ".");
+                if let Ok(price) = normalized.parse::<f64>() {
+                    if price.is_finite() && price > 0.0 {
+                        let lower = body_text.to_lowercase();
+                        let stock = if lower.contains("нет в наличии")
+                            || lower.contains("нет в продаже")
+                            || lower.contains("out of stock")
+                        {
+                            "out_of_stock"
+                        } else if lower.contains("в наличии") || lower.contains("есть в наличии") {
+                            "in_stock"
+                        } else {
+                            "unknown"
+                        };
+                        let external_id = base
+                            .path_segments()
+                            .and_then(|mut parts| parts.next_back())
+                            .unwrap_or("product")
+                            .to_owned();
+                        result.push(ParsedMarketplaceOffer {
+                            external_id,
+                            title,
+                            brand: None,
+                            model: None,
+                            gtin: None,
+                            price,
+                            currency: "BYN".to_owned(),
+                            product_url: base.to_string(),
+                            availability: stock.to_owned(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     Ok(result)
 }
 
@@ -183,13 +237,18 @@ pub async fn import_configured_pages(
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(25))
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent("PriceBY/0.1 (+price comparison; contact: admin@priceby.local)")
+        .user_agent("PriceBY/0.2 (+https://github.com/GhoulYev/priceby)")
         .build()?;
+    let robots_rules = load_robots_rules(&client, domain).await?;
     let mut imported = 0usize;
     for page in page_urls.iter().take(500) {
         let parsed = Url::parse(page)?;
         if parsed.scheme() != "https" || parsed.host_str() != Some(domain) {
             anyhow::bail!("Product URL is outside approved HTTPS host {domain}");
+        }
+        if !robots_path_allowed(&robots_rules, &parsed) {
+            tracing::warn!("robots.txt disallows product URL {page}; skipping");
+            continue;
         }
         let response = client.get(page).send().await?.error_for_status()?;
         let html = response.text().await?;
@@ -246,52 +305,390 @@ pub async fn import_configured_pages(
             tx.commit().await?;
             imported += 1;
         }
+        sleep(Duration::from_millis(1200)).await;
     }
     sqlx::query("UPDATE stores SET last_attempt_at=NOW(),last_success_at=NOW(),last_imported_count=$2,last_error=NULL,updated_at=NOW() WHERE id=$1")
         .bind(store_id).bind(imported as i64).execute(pool).await?;
     Ok(imported)
 }
 
+
+fn robots_pattern_matches(pattern: &str, path: &str) -> bool {
+    if pattern.is_empty() {
+        return false;
+    }
+    let anchored = pattern.ends_with('$');
+    let pattern = pattern.strip_suffix('$').unwrap_or(pattern);
+    let mut remaining = path;
+    for (index, part) in pattern.split('*').enumerate() {
+        if part.is_empty() {
+            continue;
+        }
+        if index == 0 && !pattern.starts_with('*') {
+            if !remaining.starts_with(part) {
+                return false;
+            }
+            remaining = &remaining[part.len()..];
+        } else if let Some(position) = remaining.find(part) {
+            remaining = &remaining[position + part.len()..];
+        } else {
+            return false;
+        }
+    }
+    !anchored || remaining.is_empty()
+}
+
+async fn load_robots_rules(
+    client: &reqwest::Client,
+    domain: &str,
+) -> anyhow::Result<Vec<(bool, String)>> {
+    let robots_url = format!("https://{domain}/robots.txt");
+    let response = client.get(&robots_url).send().await?.error_for_status()?;
+    let body = response.text().await?;
+    if body.len() > 1024 * 1024 {
+        anyhow::bail!("robots.txt exceeds 1 MiB");
+    }
+
+    let mut in_matching_group = false;
+    let mut group_has_rules = false;
+    let mut rules = Vec::new();
+    for raw_line in body.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        let value = value.trim();
+        if key == "user-agent" {
+            if group_has_rules {
+                in_matching_group = false;
+                group_has_rules = false;
+            }
+            if value == "*" || value.eq_ignore_ascii_case("PriceBY") {
+                in_matching_group = true;
+            }
+        } else if in_matching_group && (key == "allow" || key == "disallow") {
+            group_has_rules = true;
+            if !value.is_empty() {
+                let normalized = value.replace("\\*", "*").replace("\\_", "_");
+                rules.push((key == "allow", normalized));
+            }
+        }
+    }
+    Ok(rules)
+}
+
+fn robots_path_allowed(rules: &[(bool, String)], page: &Url) -> bool {
+    let path = format!(
+        "{}{}",
+        page.path(),
+        page.query().map(|query| format!("?{query}")).unwrap_or_default()
+    );
+    let mut matched: Option<(usize, bool)> = None;
+    for (allow, pattern) in rules {
+        if robots_pattern_matches(pattern, &path) {
+            let specificity = pattern.chars().filter(|c| *c != '*').count();
+            if matched.is_none_or(|(best, best_allow)| {
+                specificity > best || (specificity == best && *allow && !best_allow)
+            }) {
+                matched = Some((specificity, *allow));
+            }
+        }
+    }
+    matched.map(|(_, allow)| allow).unwrap_or(true)
+}
+
+async fn import_offer(
+    pool: &PgPool,
+    store_id: uuid::Uuid,
+    item: &ParsedMarketplaceOffer,
+) -> anyhow::Result<()> {
+    let normalized = normalize_title(&format!(
+        "{} {} {}",
+        item.brand.as_deref().unwrap_or(""),
+        item.title,
+        item.model.as_deref().unwrap_or("")
+    ));
+    if normalized.is_empty() {
+        return Ok(());
+    }
+
+    let mut tx = pool.begin().await?;
+    let product_id: uuid::Uuid = if let Some(gtin) = item
+        .gtin
+        .as_deref()
+        .filter(|value| value.chars().all(|c| c.is_ascii_digit()) && (8..=14).contains(&value.len()))
+    {
+        if let Some(id) = sqlx::query_scalar("SELECT id FROM products WHERE gtin = $1")
+            .bind(gtin)
+            .fetch_optional(&mut *tx)
+            .await?
+        {
+            id
+        } else {
+            sqlx::query_scalar(
+                r#"INSERT INTO products (title, brand, model, normalized_title, gtin)
+                   VALUES ($1,$2,$3,$4,$5)
+                   ON CONFLICT (normalized_title) DO UPDATE SET
+                   brand=COALESCE(products.brand,EXCLUDED.brand),
+                   model=COALESCE(products.model,EXCLUDED.model),
+                   gtin=COALESCE(products.gtin,EXCLUDED.gtin),
+                   updated_at=NOW() RETURNING id"#,
+            )
+            .bind(&item.title)
+            .bind(&item.brand)
+            .bind(&item.model)
+            .bind(&normalized)
+            .bind(gtin)
+            .fetch_one(&mut *tx)
+            .await?
+        }
+    } else {
+        sqlx::query_scalar(
+            r#"INSERT INTO products (title, brand, model, normalized_title)
+               VALUES ($1,$2,$3,$4)
+               ON CONFLICT (normalized_title) DO UPDATE SET
+               brand=COALESCE(products.brand,EXCLUDED.brand),
+               model=COALESCE(products.model,EXCLUDED.model),
+               updated_at=NOW() RETURNING id"#,
+        )
+        .bind(&item.title)
+        .bind(&item.brand)
+        .bind(&item.model)
+        .bind(&normalized)
+        .fetch_one(&mut *tx)
+        .await?
+    };
+
+    sqlx::query(
+        r#"INSERT INTO offers
+           (product_id,store_id,external_id,price,currency,product_url,availability,is_active,checked_at,updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,TRUE,NOW(),NOW())
+           ON CONFLICT (store_id,external_id) DO UPDATE SET
+           product_id=EXCLUDED.product_id,
+           price=EXCLUDED.price,
+           currency=EXCLUDED.currency,
+           product_url=EXCLUDED.product_url,
+           availability=EXCLUDED.availability,
+           is_active=TRUE,
+           checked_at=NOW(),
+           updated_at=NOW()"#,
+    )
+    .bind(product_id)
+    .bind(store_id)
+    .bind(&item.external_id)
+    .bind(item.price)
+    .bind(&item.currency)
+    .bind(&item.product_url)
+    .bind(&item.availability)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn import_sitemap_pages(
+    pool: &PgPool,
+    store_id: uuid::Uuid,
+    domain: &str,
+    sitemap_urls: &[String],
+    page_budget: usize,
+) -> anyhow::Result<usize> {
+    if sitemap_urls.is_empty() {
+        anyhow::bail!("No sitemap_urls configured");
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("PriceBY/0.2 (+https://github.com/GhoulYev/priceby)")
+        .build()?;
+
+    let robots_rules = load_robots_rules(&client, domain).await?;
+    let mut pages = Vec::new();
+    for sitemap in sitemap_urls {
+        let parsed = Url::parse(sitemap)?;
+        if parsed.scheme() != "https" || parsed.host_str() != Some(domain) {
+            anyhow::bail!("Sitemap URL is outside approved HTTPS host {domain}");
+        }
+        if !robots_path_allowed(&robots_rules, &parsed) {
+            anyhow::bail!("robots.txt disallows sitemap URL {sitemap}");
+        }
+        let response = client.get(sitemap).send().await?.error_for_status()?;
+        let body = response.text().await?;
+        if body.len() > 50 * 1024 * 1024 {
+            anyhow::bail!("Sitemap exceeds 50 MiB limit");
+        }
+
+        let mut reader = quick_xml::Reader::from_str(&body);
+        reader.config_mut().trim_text(true);
+        let mut inside_loc = false;
+        loop {
+            match reader.read_event() {
+                Ok(quick_xml::events::Event::Start(event)) if event.name().as_ref() == b"loc" => {
+                    inside_loc = true;
+                }
+                Ok(quick_xml::events::Event::Text(event)) if inside_loc => {
+                    let raw = event.unescape()?.to_string();
+                    let candidate = Url::parse(&raw)?;
+                    if candidate.scheme() == "https"
+                        && candidate.host_str() == Some(domain)
+                        && robots_path_allowed(&robots_rules, &candidate)
+                    {
+                        pages.push(candidate.to_string());
+                    }
+                }
+                Ok(quick_xml::events::Event::End(event)) if event.name().as_ref() == b"loc" => {
+                    inside_loc = false;
+                }
+                Ok(quick_xml::events::Event::Eof) => break,
+                Ok(_) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    let mut seen = HashSet::new();
+    pages.retain(|page| seen.insert(page.clone()));
+    if pages.is_empty() {
+        anyhow::bail!("No robots-allowed product URLs found in configured sitemaps");
+    }
+
+    let offset: i64 = sqlx::query_scalar("SELECT sitemap_offset FROM stores WHERE id=$1")
+        .bind(store_id)
+        .fetch_one(pool)
+        .await?;
+    let start = (offset.max(0) as usize) % pages.len();
+    let take = page_budget.clamp(1, 200).min(pages.len());
+    let selected = (0..take)
+        .map(|index| pages[(start + index) % pages.len()].clone())
+        .collect::<Vec<_>>();
+
+    let mut imported = 0usize;
+    for page in &selected {
+        let parsed = Url::parse(page)?;
+        if !robots_path_allowed(&robots_rules, &parsed) {
+            continue;
+        }
+        let response_result = client.get(page).send().await;
+        sleep(Duration::from_millis(1200)).await;
+        let response = match response_result {
+            Ok(response)
+                if response.status().as_u16() == 429 || response.status().is_server_error() =>
+            {
+                anyhow::bail!(
+                    "Source throttled or unavailable while fetching {page}: HTTP {}",
+                    response.status()
+                );
+            }
+            Ok(response) if response.status().is_success() => response,
+            Ok(response) => {
+                tracing::warn!("Skipping {page}: HTTP {}", response.status());
+                continue;
+            }
+            Err(error) => {
+                tracing::warn!("Skipping {page}: {error}");
+                continue;
+            }
+        };
+        let html = response.text().await?;
+        if html.len() > 5 * 1024 * 1024 {
+            continue;
+        }
+        for item in parse_product_page(&html, page)? {
+            import_offer(pool, store_id, &item).await?;
+            imported += 1;
+        }
+    }
+
+    let next_offset = ((start + take) % pages.len()) as i64;
+    sqlx::query(
+        "UPDATE stores SET sitemap_offset=$2, last_attempt_at=NOW(), last_success_at=NOW(), last_imported_count=$3, last_error=NULL, updated_at=NOW() WHERE id=$1",
+    )
+    .bind(store_id)
+    .bind(next_offset)
+    .bind(imported as i64)
+    .execute(pool)
+    .await?;
+    if imported == 0 {
+        tracing::warn!(
+            "Sitemap source {domain} processed {take} pages but found no supported Product/Offer records"
+        );
+    }
+    Ok(imported)
+}
+
 pub async fn refresh_schema_sources(pool: &PgPool) {
     let rows = sqlx::query_as::<_, (uuid::Uuid, String, Value)>(
-        "SELECT id, domain, adapter_config FROM stores WHERE is_active=TRUE AND requires_partner_access=FALSE AND source_kind='schema_product'")
-        .fetch_all(pool).await;
+        "SELECT id, domain, adapter_config FROM stores WHERE is_active=TRUE AND requires_partner_access=FALSE AND source_kind='schema_product'",
+    )
+    .fetch_all(pool)
+    .await;
+
     match rows {
         Ok(sources) => {
             for (id, domain, config) in sources {
                 let urls = config
                     .get("product_urls")
                     .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
+                    .map(|items| {
+                        items
+                            .iter()
                             .filter_map(Value::as_str)
                             .map(str::to_owned)
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
-                if urls.is_empty() {
+                let sitemap_urls = config
+                    .get("sitemap_urls")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+
+                let result = if !urls.is_empty() {
+                    import_configured_pages(pool, id, &domain, &urls).await
+                } else if !sitemap_urls.is_empty() {
+                    let page_budget = config
+                        .get("page_budget")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(50) as usize;
+                    import_sitemap_pages(pool, id, &domain, &sitemap_urls, page_budget).await
+                } else {
                     continue;
-                }
-                if let Err(err) = import_configured_pages(pool, id, &domain, &urls).await {
-                    let message = format!("{err:#}");
-                    let _ = sqlx::query(
-                        "UPDATE stores SET last_attempt_at=NOW(),last_error=$2 WHERE id=$1",
-                    )
-                    .bind(id)
-                    .bind(&message)
-                    .execute(pool)
-                    .await;
-                    tracing::warn!("Schema.org import failed for {domain}: {message}");
+                };
+
+                match result {
+                    Ok(count) => tracing::info!("Imported {count} offers from {domain}"),
+                    Err(error) => {
+                        let message = format!("{error:#}");
+                        let _ = sqlx::query(
+                            "UPDATE stores SET last_attempt_at=NOW(),last_error=$2 WHERE id=$1",
+                        )
+                        .bind(id)
+                        .bind(&message)
+                        .execute(pool)
+                        .await;
+                        tracing::warn!("Schema.org import failed for {domain}: {message}");
+                    }
                 }
             }
         }
-        Err(err) => tracing::error!("Could not load Schema.org sources: {err}"),
+        Err(error) => tracing::error!("Could not load Schema.org sources: {error}"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_product_page;
+    use super::{parse_product_page, robots_pattern_matches, robots_path_allowed};
+    use reqwest::Url;
 
     #[test]
     fn parses_schema_product_offer() {
@@ -307,6 +704,43 @@ mod tests {
         assert_eq!(offers[0].price, 1299.90);
         assert_eq!(offers[0].availability, "in_stock");
         assert_eq!(offers[0].gtin.as_deref(), Some("1234567890123"));
+    }
+
+    #[test]
+    fn parses_visible_product_price_without_json_ld() {
+        let html = r#"<html><body><h1>Apple iPhone 14 128GB</h1><p>4 184,60 р.руб.</p><p>В наличии</p></body></html>"#;
+        let offers = parse_product_page(
+            html,
+            "https://www.cybermarket.by/mobile/apple/iphone14128y",
+        )
+        .unwrap();
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].title, "Apple iPhone 14 128GB");
+        assert_eq!(offers[0].price, 4184.60);
+        assert_eq!(offers[0].currency, "BYN");
+        assert_eq!(offers[0].availability, "in_stock");
+    }
+
+    #[test]
+    fn robots_globs_match_product_paths() {
+        assert!(robots_pattern_matches("/search", "/search?q=phone"));
+        assert!(!robots_pattern_matches("/search", "/product/phone"));
+        assert!(robots_pattern_matches("/admin/*", "/admin/login"));
+        assert!(robots_pattern_matches("/exact$", "/exact"));
+        assert!(!robots_pattern_matches("/exact$", "/exact/extra"));
+
+        let rules = vec![
+            (false, "/search".to_owned()),
+            (true, "/search/allowed".to_owned()),
+        ];
+        assert!(!robots_path_allowed(
+            &rules,
+            &Url::parse("https://example.com/search?q=x").unwrap()
+        ));
+        assert!(robots_path_allowed(
+            &rules,
+            &Url::parse("https://example.com/search/allowed").unwrap()
+        ));
     }
 
     #[test]

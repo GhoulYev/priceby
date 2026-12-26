@@ -12,6 +12,17 @@ type Product = {
   offers_count: number;
 };
 
+type Source = {
+  name: string;
+  domain: string;
+  is_active: boolean;
+  requires_partner_access: boolean;
+  last_attempt_at: string | null;
+  last_success_at: string | null;
+  last_imported_count: number;
+  last_error: string | null;
+};
+
 type Offer = {
   id: string;
   store_name: string;
@@ -40,6 +51,7 @@ export default function Home() {
   const [total, setTotal] = useState(0);
   const [selected, setSelected] = useState<Product | null>(null);
   const [offers, setOffers] = useState<Offer[]>([]);
+  const [sources, setSources] = useState<Source[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [searched, setSearched] = useState(false);
@@ -84,6 +96,13 @@ export default function Home() {
   }
 
   useEffect(() => {
+    fetch(`${API}/api/v1/sources`)
+      .then(response => response.ok ? response.json() : [])
+      .then(data => setSources(Array.isArray(data) ? data : []))
+      .catch(() => setSources([]));
+  }, []);
+
+  useEffect(() => {
     if (searched) search();
     // Re-run search only when the sort changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -109,6 +128,12 @@ export default function Home() {
           <button disabled={loading || !query.trim()}>{loading ? "Ищем…" : "Найти"}</button>
         </form>
         <div className="hint">Поиск по названию, бренду и модели</div>
+        {sources.length > 0 && (
+          <div className="source-status" aria-live="polite">
+            Источники данных: {sources.filter(source => source.is_active && !source.requires_partner_access).length} активных из {sources.length}
+            {sources.some(source => source.last_error) && <span> · Есть ошибки импорта</span>}
+          </div>
+        )}
       </section>
 
       {error && <div className="error">{error}</div>}

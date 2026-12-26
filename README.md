@@ -12,6 +12,9 @@
 - Normalize product names and match offers using GTIN or normalized names.
 - Store prices and availability, record import runs, and retain previous prices when a source fails.
 - Refresh configured sources in the background every 30 minutes.
+- Discover product pages from configured merchant sitemaps, obey each host's `robots.txt`, and throttle page requests.
+- Parse Schema.org JSON-LD first, with a conservative visible-price fallback for stores that omit JSON-LD.
+- Source diagnostics API: `GET /api/v1/sources`.
 - Search API: `GET /api/v1/search?q=...`.
 - Product offers API: `GET /api/v1/products/{id}/offers`.
 - Health endpoint: `GET /health`.
@@ -32,11 +35,12 @@
 | Onliner.by | B2B API | Candidate only; partner access/contract may be required |
 | 21vek.by | Approved product pages / partner feed | Parser support exists; authorized URLs or a feed are still required |
 | Deal.by | Approved product pages / YML | Parser support exists; an authorized source is still required |
-| 7745.by | Approved product pages / partner feed | Parser support exists; an authorized source is still required |
-| Shop.by | Approved product pages / YML | Parser support exists; an authorized source is still required |
+| 7745.by | Approved product pages / partner feed | Candidate only; product pages appear in its sitemap, but terms/permission need confirmation |
+| Shop.by | Approved product pages / YML | Seller onboarding and commercial terms required |
+| Cyber Market | Public product sitemap + product pages | Pilot connector enabled; 150 pages per 30-minute cycle, robots.txt enforced. Confirm terms with the merchant before commercial use. |
 | E-mall.by | Partner feed / API | Candidate only; an agreed format is required |
 
-Candidate sources are disabled by default. Public accessibility does not imply permission for automated collection. Do not bypass authentication, CAPTCHAs, anti-bot controls, or rate limits. Use official APIs, partner feeds, or sources for which collection is permitted.
+Partner-only candidate sources are disabled by default. Cyber Market is the first low-rate pilot because it publishes a product sitemap and its current robots.txt does not disallow the product-page paths used by the connector. This technical crawl check is not a legal license or a substitute for reviewing the merchant's current terms. Confirm permission with the merchant before commercial use and disable the source immediately if requested. The crawler reads only same-host HTTPS product URLs listed in the configured sitemap, checks robots.txt, waits at least 1.2 seconds between product requests, and stops on HTTP 429 or server errors. It does not use search endpoints, login, CAPTCHA, proxy rotation, anti-bot bypass, or internal APIs.
 
 ## Run locally with Docker Compose
 
@@ -64,8 +68,11 @@ Candidate sources are disabled by default. Public accessibility does not imply p
 6. Open:
    - Web: <http://localhost:3000>
    - API health: <http://localhost:8080/health>
+   - Source status: <http://localhost:8080/api/v1/sources>
 
 The API applies SQL migrations during startup. PostgreSQL is bound to localhost and is not exposed to the public network by default. `NEXT_PUBLIC_API_URL` is embedded into the frontend at build time; set it in `.env` before building when deploying to a remote host.
+
+The first source sweep starts about 10 seconds after API startup. The Cyber Market pilot processes up to 150 product pages per cycle with a 1.2-second minimum delay, so initial catalogue population is gradual. Check `/api/v1/sources` and `docker compose logs -f api` to see import progress and errors.
 
 ## Configure an authorized Schema.org source
 
@@ -87,7 +94,7 @@ The API applies SQL migrations during startup. PostgreSQL is bound to localhost 
    WHERE domain = 'shop.example.by' AND source_kind = 'schema_product';
    ```
 
-The parser processes at most 500 product pages per store per cycle, limits HTML responses to 5 MiB, uses a 25-second timeout, requires HTTPS, and checks the exact merchant domain. It does not crawl catalogues or guess product URLs; URLs must be supplied by the merchant or operator.
+The explicit-URL parser processes at most 500 product pages per store per cycle, limits HTML responses to 5 MiB, uses a 25-second timeout, requires HTTPS, checks the exact merchant domain, and obeys robots.txt. The sitemap importer processes at most 200 pages per cycle (150 for the Cyber Market pilot), rotates through sitemap URLs between cycles, limits HTML responses to 5 MiB, and uses the same host and robots checks. It does not guess product URLs.
 
 ## Configure an authorized YML feed
 
