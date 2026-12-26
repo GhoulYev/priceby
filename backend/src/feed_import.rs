@@ -18,14 +18,22 @@ struct FeedOffer {
 }
 
 fn normalize(input: &str) -> String {
-    input
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut normalized = String::new();
+    let mut previous_is_alpha = false;
+    for character in input.to_lowercase().chars() {
+        if character.is_alphanumeric() {
+            let is_alpha = character.is_alphabetic();
+            if !normalized.is_empty() && is_alpha != previous_is_alpha {
+                normalized.push(' ');
+            }
+            normalized.push(character);
+            previous_is_alpha = is_alpha;
+        } else {
+            normalized.push(' ');
+            previous_is_alpha = false;
+        }
+    }
+    normalized.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn text_of(xml: &str, tag: &str) -> Option<String> {
