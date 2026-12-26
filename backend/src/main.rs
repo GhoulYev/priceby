@@ -293,7 +293,7 @@ async fn search_offers(
            OR p.normalized_title % $2
            OR p.normalized_title ILIKE '%' || $3 || '%'
            OR NOT EXISTS (
-               SELECT 1 FROM unnest(string_to_array($2, ' ')) AS token
+               SELECT 1 FROM unnest(string_to_array($2, ' ')) AS tokens(token)
                WHERE length(token) > 0
                  AND p.normalized_title NOT ILIKE '%' || token || '%'
            )
@@ -330,7 +330,7 @@ async fn search_offers(
                OR p.normalized_title % $2
                OR p.normalized_title ILIKE '%' || $3 || '%'
                OR NOT EXISTS (
-                   SELECT 1 FROM unnest(string_to_array($2, ' ')) AS token
+                   SELECT 1 FROM unnest(string_to_array($2, ' ')) AS tokens(token)
                    WHERE length(token) > 0
                      AND p.normalized_title NOT ILIKE '%' || token || '%'
                )
