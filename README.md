@@ -38,9 +38,10 @@
 | 7745.by | Approved product pages / partner feed | Candidate only; product pages appear in its sitemap, but terms/permission need confirmation |
 | Shop.by | Approved product pages / YML | Seller onboarding and commercial terms required |
 | Cyber Market | Public product sitemap + product pages | Pilot connector enabled; 150 pages per 30-minute cycle, robots.txt enforced. Confirm terms with the merchant before commercial use. |
+| iCenter | Public product sitemap + individual Apple product pages | Pilot connector enabled; direct iPhone 14 product URLs plus filtered sitemap import. robots.txt allows these product paths; terms still need confirmation. |
 | E-mall.by | Partner feed / API | Candidate only; an agreed format is required |
 
-Partner-only candidate sources are disabled by default. Cyber Market is the first low-rate pilot because it publishes a product sitemap and its current robots.txt does not disallow the product-page paths used by the connector. This technical crawl check is not a legal license or a substitute for reviewing the merchant's current terms. Confirm permission with the merchant before commercial use and disable the source immediately if requested. The crawler reads only same-host HTTPS product URLs listed in the configured sitemap, checks robots.txt, waits at least 1.2 seconds between product requests, and stops on HTTP 429 or server errors. It does not use search endpoints, login, CAPTCHA, proxy rotation, anti-bot bypass, or internal APIs.
+Partner-only candidate sources are disabled by default. Cyber Market and iCenter are the first low-rate pilots because they publish product URLs in public sitemaps and their current robots.txt files do not disallow the product-page paths used by the connectors. This technical crawl check is not a legal license or a substitute for reviewing each merchant's current terms. Confirm permission with the merchant before commercial use and disable the source immediately if requested. The crawler reads only same-host HTTPS product URLs listed in the configured sitemap, checks robots.txt, waits at least 1.2 seconds between product requests, and stops on HTTP 429 or server errors. It does not use search endpoints, login, CAPTCHA, proxy rotation, anti-bot bypass, or internal APIs.
 
 ## Run locally with Docker Compose
 
