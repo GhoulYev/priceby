@@ -319,7 +319,13 @@ pub async fn refresh_all_feeds(pool: &PgPool) {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_yml;
+    use super::{normalize, parse_yml};
+
+    #[test]
+    fn splits_letters_and_digits_for_searchable_model_names() {
+        assert_eq!(normalize("GeForce RTX3070 Ti"), "geforce rtx 3070 ti");
+        assert_eq!(normalize("iPhone17Pro"), "iphone 17 pro");
+    }
 
     #[test]
     fn parses_basic_yml_offer() {
