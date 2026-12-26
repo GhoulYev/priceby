@@ -62,8 +62,8 @@ Candidate sources are disabled by default. Public accessibility does not imply p
    ```
 
 6. Open:
-   - Web: http://localhost:3000
-   - API health: http://localhost:8080/health
+   - Web: <http://localhost:3000>
+   - API health: <http://localhost:8080/health>
 
 The API applies SQL migrations during startup. PostgreSQL is bound to localhost and is not exposed to the public network by default. `NEXT_PUBLIC_API_URL` is embedded into the frontend at build time; set it in `.env` before building when deploying to a remote host.
 
@@ -114,7 +114,7 @@ Frontend:
 
 ```bash
 cd frontend
-npm ci
+npm install
 npm run build
 ```
 

@@ -1,0 +1,22 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Rust
+/target/
+**/*.rs.bk
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+coverage/
+.npm/
+
+# Logs and OS/editor files
+*.log
+.DS_Store
+.idea/
+.vscode/
+*.swp
