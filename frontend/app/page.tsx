@@ -11,6 +11,7 @@ type Product = {
   currency: string;
   offers_count: number;
   image_url?: string | null;
+  image_source?: string | null;
 };
 
 type Source = {
@@ -172,7 +173,10 @@ export default function Home() {
                   key={product.id}
                   onClick={() => showOffers(product)}
                 >
-                  <ProductImage src={product.image_url} alt={product.title} />
+                  <span className="product-visual">
+                    <ProductImage src={product.image_url} alt={product.title} />
+                    {product.image_source && <small className="image-source">Фото: {product.image_source}</small>}
+                  </span>
                   <span className="product-info">
                     <strong>{product.title}</strong>
                     <small>{[product.brand, product.model].filter(Boolean).join(" · ") || `${product.offers_count} предложений`}</small>
