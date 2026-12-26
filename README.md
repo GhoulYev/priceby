@@ -51,7 +51,10 @@ The frontend includes draft information pages at `/about`, `/terms`, `/privacy` 
 | Deal.by | Approved product pages / YML | Parser support exists; an authorized source is still required |
 | 7745.by | Public product sitemap + Schema.org pages | Enabled; three product sitemap shards configured |
 | Shop.by | Approved product pages / YML | Seller onboarding and commercial terms required |
-| 224.by | Public product sitemap + Schema.org pages | Enabled; published product sitemap configured |\n| TUF.by | Dedicated product sitemap + Schema.org pages | Enabled; published product sitemap configured |\n| RTK.by | Bitrix product sitemaps + Schema.org pages | Enabled; product sitemap shards configured |\n| Cyber Market | Public product sitemap + product pages | Pilot connector enabled; 150 pages per 30-minute cycle, robots.txt enforced. |
+| 224.by | Public product sitemap + Schema.org pages | Enabled; published product sitemap configured |
+| TUF.by | Dedicated product sitemap + Schema.org pages | Enabled; published product sitemap configured |
+| RTK.by | Bitrix product sitemaps + Schema.org pages | Enabled; product sitemap shards configured |
+| Cyber Market | Public product sitemap + product pages | Pilot connector enabled; 150 pages per 30-minute cycle, robots.txt enforced. |
 | iCenter | Public product sitemap + individual Apple product pages | Pilot connector enabled; direct iPhone 14 product URLs plus filtered sitemap import. robots.txt allows these product paths; terms still need confirmation. |
 | E-mall.by | Partner feed / API | Candidate only; an agreed format is required |
 
@@ -93,18 +96,18 @@ The first source sweep starts about 10 seconds after API startup. The newly enab
 
 ## Configure a public Schema.org sitemap source
 
-1. Obtain partner permission or confirm that the intended access method is permitted.
-2. Verify that product pages expose Schema.org `Product` data and `offers` in `script[type="application/ld+json"]`.
-3. Add explicit product page URLs to the store's `adapter_config` and enable the source. Example:
+1. Verify that the store publishes a sitemap and that product-page paths are allowed by its `robots.txt`.
+2. Verify that product pages expose Schema.org `Product` data and `offers` in JSON-LD.
+3. Configure the sitemap URL and a conservative per-cycle page budget. Example:
 
    ```sql
    UPDATE stores
    SET adapter_config = jsonb_build_object(
-         'mode', 'approved_public_product_pages',
-         'product_urls', jsonb_build_array(
-           'https://shop.example.by/product/sku-1',
-           'https://shop.example.by/product/sku-2'
-         )
+         'mode', 'public_product_sitemap',
+         'sitemap_urls', jsonb_build_array(
+           'https://shop.example.by/sitemap-products.xml'
+         ),
+         'page_budget', 25
        ),
        requires_partner_access = FALSE,
        is_active = TRUE
