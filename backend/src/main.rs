@@ -335,10 +335,25 @@ async fn search_offers(
         "#
     );
 
-    let rows = sqlx::query_as::<_, (
-        Uuid, Uuid, String, Option<String>, Option<String>, String, String,
-        f64, String, String, String, Option<String>, DateTime<Utc>, f64,
-    )>(&sql)
+    let rows = sqlx::query_as::<
+        _,
+        (
+            Uuid,
+            Uuid,
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+            f64,
+            String,
+            String,
+            String,
+            Option<String>,
+            DateTime<Utc>,
+            f64,
+        ),
+    >(&sql)
         .bind(query)
         .bind(&normalized_query)
         .bind(&compact_query)
@@ -348,23 +363,30 @@ async fn search_offers(
         .await
         .map_err(internal_error)?;
 
-    let items = rows.into_iter().map(|r| OfferSearchResult {
-        id: r.0,
-        product_id: r.1,
-        title: r.2,
-        brand: r.3,
-        model: r.4,
-        store_name: r.5,
-        store_domain: r.6,
-        price: r.7,
-        currency: r.8,
-        product_url: r.9,
-        availability: r.10,
-        image_url: r.11,
-        checked_at: r.12,
-    }).collect();
+    let items = rows
+        .into_iter()
+        .map(|r| OfferSearchResult {
+            id: r.0,
+            product_id: r.1,
+            title: r.2,
+            brand: r.3,
+            model: r.4,
+            store_name: r.5,
+            store_domain: r.6,
+            price: r.7,
+            currency: r.8,
+            product_url: r.9,
+            availability: r.10,
+            image_url: r.11,
+            checked_at: r.12,
+        })
+        .collect();
 
-    Ok(Json(OfferSearchResponse { query: query.to_string(), total, items }))
+    Ok(Json(OfferSearchResponse {
+        query: query.to_string(),
+        total,
+        items,
+    }))
 }
 
 fn normalize_search_query(query: &str) -> String {
@@ -399,16 +421,24 @@ async fn usd_rate(
         }
     }
 
-    let response = state.http
+    let response = state
+        .http
         .get("https://api.nbrb.by/exrates/rates/USD?parammode=2")
-        .send().await
+        .send()
+        .await
         .and_then(reqwest::Response::error_for_status);
     match response {
         Ok(response) => {
             let data = response.json::<NbrbRate>().await.map_err(internal_error)?;
-            if !data.official_rate.is_finite() || data.official_rate <= 0.0
-                || !data.scale.is_finite() || data.scale <= 0.0 {
-                return Err(api_error(StatusCode::BAD_GATEWAY, "Нацбанк вернул некорректный курс USD"));
+            if !data.official_rate.is_finite()
+                || data.official_rate <= 0.0
+                || !data.scale.is_finite()
+                || data.scale <= 0.0
+            {
+                return Err(api_error(
+                    StatusCode::BAD_GATEWAY,
+                    "Нацбанк вернул некорректный курс USD",
+                ));
             }
             let cached = CachedUsdRate {
                 usd_to_byn: data.official_rate / data.scale,
@@ -432,7 +462,10 @@ async fn usd_rate(
                 }))
             } else {
                 tracing::error!("NBRB rate request failed: {error}");
-                Err(api_error(StatusCode::BAD_GATEWAY, "Не удалось получить официальный курс USD у Нацбанка"))
+                Err(api_error(
+                    StatusCode::BAD_GATEWAY,
+                    "Не удалось получить официальный курс USD у Нацбанка",
+                ))
             }
         }
     }
@@ -574,7 +607,11 @@ async fn main() -> anyhow::Result<()> {
         .timeout(std::time::Duration::from_secs(10))
         .user_agent("PriceBY/0.1 (official exchange-rate lookup)")
         .build()?;
-    let state = AppState { db, http, rate_cache: Arc::new(RwLock::new(None)) };
+    let state = AppState {
+        db,
+        http,
+        rate_cache: Arc::new(RwLock::new(None)),
+    };
     let app = Router::new()
         .route("/health", get(health))
         .route("/api/v1/search", get(search))
