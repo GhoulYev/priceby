@@ -162,7 +162,7 @@ export default function Home() {
         </div>
         {sources.length > 0 && (
           <div className="source-status" aria-live="polite">
-            Источники данных: {sources.filter(source => source.is_active && !source.requires_partner_access).length} активных из {sources.length}
+            Источники данных: {sources.filter(source => source.is_active && !source.requires_partner_access).length} активных из {sources.length} — {sources.filter(source => source.is_active && !source.requires_partner_access).map(source => source.name).join(", ")}
             {sources.some(source => source.last_error) && <span> · Есть ошибки импорта</span>}
           </div>
         )}
