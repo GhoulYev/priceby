@@ -334,7 +334,10 @@ mod tests {
         assert_eq!(offers[0].external_id, "sku-1");
         assert_eq!(offers[0].name, "Телефон & аксессуары");
         assert_eq!(offers[0].price, 123.45);
-        assert_eq!(offers[0].image_url.as_deref(), Some("https://cdn.shop.by/images/sku-1.jpg"));
+        assert_eq!(
+            offers[0].image_url.as_deref(),
+            Some("https://cdn.shop.by/images/sku-1.jpg")
+        );
         assert_eq!(offers[0].available, Some(true));
     }
 
