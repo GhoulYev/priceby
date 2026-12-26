@@ -762,6 +762,7 @@ mod tests {
         let html = r#"<html><script type="application/ld+json">
         {"@context":"https://schema.org","@type":"Product","name":"Phone X",
          "sku":"abc-1","brand":{"@type":"Brand","name":"Brand"},"gtin13":"1234567890123",
+         "image":"/images/phone-x.jpg",
          "offers":{"@type":"Offer","price":"1299.90","priceCurrency":"BYN",
          "availability":"https://schema.org/InStock","url":"https://shop.by/p/1"}}
         </script></html>"#;
@@ -771,6 +772,10 @@ mod tests {
         assert_eq!(offers[0].price, 1299.90);
         assert_eq!(offers[0].availability, "in_stock");
         assert_eq!(offers[0].gtin.as_deref(), Some("1234567890123"));
+        assert_eq!(
+            offers[0].image_url.as_deref(),
+            Some("https://shop.by/images/phone-x.jpg")
+        );
     }
 
     #[test]
