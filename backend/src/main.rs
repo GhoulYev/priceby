@@ -184,6 +184,7 @@ async fn search(
     )
     .bind(query)
     .bind(&normalized_query)
+    .bind(&compact_query)
     .fetch_one(&state.db)
     .await
     .map_err(internal_error)?;
@@ -265,6 +266,10 @@ async fn search_offers(
         return Err(api_error(StatusCode::BAD_REQUEST, "Укажите поисковый запрос длиной до 200 символов"));
     }
     let normalized_query = normalize_search_query(query);
+    if normalized_query.is_empty() {
+        return Err(api_error(StatusCode::BAD_REQUEST, "Поисковый запрос должен содержать буквы или цифры"));
+    }
+    let compact_query = normalized_query.replace(' ', "");
     let limit = params.limit.unwrap_or(100).clamp(1, 200);
     let offset = params.offset.unwrap_or(0).max(0);
     let sort = params.sort.as_deref().unwrap_or("relevance");
@@ -281,7 +286,7 @@ async fn search_offers(
         JOIN offers o ON o.product_id = p.id AND o.is_active = TRUE AND o.currency = 'BYN'
         WHERE p.search_vector @@ websearch_to_tsquery('simple', $1)
            OR p.normalized_title % $2
-           OR p.normalized_title ILIKE '%' || $2 || '%'
+           OR p.normalized_title ILIKE '%' || $3 || '%'
            OR NOT EXISTS (
                SELECT 1 FROM unnest(string_to_array($2, ' ')) AS token
                WHERE length(token) > 1
@@ -317,7 +322,7 @@ async fn search_offers(
           AND (
                p.search_vector @@ websearch_to_tsquery('simple', $1)
                OR p.normalized_title % $2
-               OR p.normalized_title ILIKE '%' || $2 || '%'
+               OR p.normalized_title ILIKE '%' || $3 || '%'
                OR NOT EXISTS (
                    SELECT 1 FROM unnest(string_to_array($2, ' ')) AS token
                    WHERE length(token) > 1
@@ -335,6 +340,7 @@ async fn search_offers(
     )>(&sql)
         .bind(query)
         .bind(&normalized_query)
+        .bind(&compact_query)
         .bind(limit)
         .bind(offset)
         .fetch_all(&state.db)
@@ -366,10 +372,7 @@ fn normalize_search_query(query: &str) -> String {
     for character in query.to_lowercase().chars() {
         if character.is_alphanumeric() {
             let is_alpha = character.is_alphabetic();
-            if !normalized.is_empty()
-                && is_alpha != previous_is_alpha
-                && (character.is_ascii_digit() || previous_is_alpha)
-            {
+            if !normalized.is_empty() && is_alpha != previous_is_alpha {
                 normalized.push(' ');
             }
             normalized.push(character);
