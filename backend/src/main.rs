@@ -184,7 +184,6 @@ async fn search(
     )
     .bind(query)
     .bind(&normalized_query)
-    .bind(&compact_query)
     .fetch_one(&state.db)
     .await
     .map_err(internal_error)?;
