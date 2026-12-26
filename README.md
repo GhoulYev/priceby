@@ -51,14 +51,14 @@ The frontend includes draft information pages at `/about`, `/terms`, `/privacy` 
 | Deal.by | Approved product pages / YML | Parser support exists; an authorized source is still required |
 | 7745.by | Public product sitemap + Schema.org pages | Enabled; three product sitemap shards configured |
 | Shop.by | Approved product pages / YML | Seller onboarding and commercial terms required |
-| 224.by | Public product sitemap + Schema.org pages | Enabled; published product sitemap configured |
+| e2.by | Public catalogue sitemap + Schema.org pages | Enabled; sitemap contains product detail URLs and is crawled incrementally |
 | TUF.by | Dedicated product sitemap + Schema.org pages | Enabled; published product sitemap configured |
 | RTK.by | Bitrix product sitemaps + Schema.org pages | Enabled; product sitemap shards configured |
 | Cyber Market | Public product sitemap + product pages | Pilot connector enabled; 150 pages per 30-minute cycle, robots.txt enforced. |
 | iCenter | Public product sitemap + individual Apple product pages | Pilot connector enabled; direct iPhone 14 product URLs plus filtered sitemap import. robots.txt allows these product paths; terms still need confirmation. |
 | E-mall.by | Partner feed / API | Candidate only; an agreed format is required |
 
-PriceBY now enables sitemap-based imports for Cyber Market, iCenter, 21vek.by, 7745.by, 224.by, TUF.by and RTK.by. Each connector uses published sitemap URLs, same-host HTTPS product pages, robots.txt checks, a 1.2-second minimum delay between product requests, and stops on HTTP 401/403/429/451 and server errors. Catalogue coverage is incremental: the worker processes a bounded number of pages per cycle, and only pages exposing supported Product/Offer data become searchable offers. A source being enabled does not guarantee every product page contains machine-readable prices or images. Onliner, Wildberries, Ozon and Shop.by remain separate integrations because their public catalogue paths are not currently suitable for this generic sitemap parser. The crawler does not use login, CAPTCHA, proxy rotation, anti-bot bypass, or private APIs.
+PriceBY now enables sitemap-based imports for Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by and RTK.by. Each connector uses published sitemap URLs, same-host HTTPS product pages, robots.txt checks, a 1.2-second minimum delay between product requests, and stops on HTTP 401/403/429/451 and server errors. Catalogue coverage is incremental: the worker processes a bounded number of pages per cycle, and only pages exposing supported Product/Offer data become searchable offers. A source being enabled does not guarantee every product page contains machine-readable prices or images. Onliner, Wildberries, Ozon and Shop.by remain separate integrations because their public catalogue paths are not currently suitable for this generic sitemap parser. The crawler does not use login, CAPTCHA, proxy rotation, anti-bot bypass, or private APIs.
 
 ## Run locally with Docker Compose
 
@@ -90,7 +90,7 @@ PriceBY now enables sitemap-based imports for Cyber Market, iCenter, 21vek.by, 7
 
 The API applies SQL migrations during startup. PostgreSQL is bound to localhost and is not exposed to the public network by default. `NEXT_PUBLIC_API_URL` is embedded into the frontend at build time; set it in `.env` before building when deploying to a remote host.
 
-The initial enabled source set includes Cyber Market, iCenter, 21vek.by, 7745.by, 224.by, TUF.by and RTK.by. Search coverage grows as the background worker traverses their product sitemaps; it is not a complete catalogue of every Belarusian shop.
+The initial enabled source set includes Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by and RTK.by. Search coverage grows as the background worker traverses their product sitemaps; it is not a complete catalogue of every Belarusian shop.
 
 The first source sweep starts about 10 seconds after API startup. The newly enabled sitemap connectors each process up to 25 product pages per cycle with a 1.2-second minimum delay, so the first catalogue population is gradual. Check `/api/v1/sources` and `docker compose logs -f api` to see import progress and errors.
 
