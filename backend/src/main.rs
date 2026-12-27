@@ -180,6 +180,9 @@ async fn search(
         WHERE p.search_vector @@ websearch_to_tsquery('simple', $1)
            OR p.normalized_title % $2
            OR p.normalized_title ILIKE '%' || $2 || '%'
+           OR p.title ILIKE '%' || $2 || '%'
+           OR COALESCE(p.brand, '') ILIKE '%' || $2 || '%'
+           OR COALESCE(p.model, '') ILIKE '%' || $2 || '%'
         "#,
     )
     .bind(query)
@@ -205,6 +208,9 @@ async fn search(
         WHERE p.search_vector @@ websearch_to_tsquery('simple', $1)
            OR p.normalized_title % $2
            OR p.normalized_title ILIKE '%' || $2 || '%'
+           OR p.title ILIKE '%' || $2 || '%'
+           OR COALESCE(p.brand, '') ILIKE '%' || $2 || '%'
+           OR COALESCE(p.model, '') ILIKE '%' || $2 || '%'
         GROUP BY p.id
         ORDER BY {order_by}
         LIMIT $3 OFFSET $4
@@ -292,6 +298,9 @@ async fn search_offers(
         WHERE p.search_vector @@ websearch_to_tsquery('simple', $1)
            OR p.normalized_title % $2
            OR p.normalized_title ILIKE '%' || $3 || '%'
+               OR p.title ILIKE '%' || $3 || '%'
+               OR COALESCE(p.brand, '') ILIKE '%' || $2 || '%'
+               OR COALESCE(p.model, '') ILIKE '%' || $2 || '%'
            OR NOT EXISTS (
                SELECT 1 FROM unnest(string_to_array($2, ' ')) AS tokens(token)
                WHERE length(token) > 0
@@ -329,6 +338,9 @@ async fn search_offers(
                p.search_vector @@ websearch_to_tsquery('simple', $1)
                OR p.normalized_title % $2
                OR p.normalized_title ILIKE '%' || $3 || '%'
+               OR p.title ILIKE '%' || $3 || '%'
+               OR COALESCE(p.brand, '') ILIKE '%' || $2 || '%'
+               OR COALESCE(p.model, '') ILIKE '%' || $2 || '%'
                OR NOT EXISTS (
                    SELECT 1 FROM unnest(string_to_array($2, ' ')) AS tokens(token)
                    WHERE length(token) > 0
