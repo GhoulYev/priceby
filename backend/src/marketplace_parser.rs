@@ -596,17 +596,13 @@ async fn import_sitemap_pages(
                 {
                     is_sitemap_index = true;
                 }
-                Ok(quick_xml::events::Event::Start(event))
-                    if event.name().as_ref() == b"loc" =>
-                {
+                Ok(quick_xml::events::Event::Start(event)) if event.name().as_ref() == b"loc" => {
                     inside_loc = true;
                 }
                 Ok(quick_xml::events::Event::Text(event)) if inside_loc => {
                     locations.push(event.unescape()?.to_string());
                 }
-                Ok(quick_xml::events::Event::End(event))
-                    if event.name().as_ref() == b"loc" =>
-                {
+                Ok(quick_xml::events::Event::End(event)) if event.name().as_ref() == b"loc" => {
                     inside_loc = false;
                 }
                 Ok(quick_xml::events::Event::Eof) => break,
