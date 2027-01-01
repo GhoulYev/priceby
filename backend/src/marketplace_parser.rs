@@ -224,7 +224,7 @@ pub fn parse_product_page(
                 "meta[itemprop='priceCurrency'], meta[property='product:price:currency'], meta[name='currency']",
             ).unwrap_or_default().to_uppercase();
             let price_re = regex::Regex::new(
-                r"(?i)([0-9][0-9\s\u{00a0}]*(?:[,.][0-9]{2})?)\s*(?:р\.?|руб\.?|byn|br|бел\.?\s*руб\.?)",
+                r"(?i)([0-9][0-9\s]*(?:[,.][0-9]{2})?)\s*(?:р\.?|руб\.?|byn|br|бел\.?\s*руб\.?)",
             )?;
             let visible_price = price_re.captures(&page_text).and_then(|capture| capture.get(1))
                 .map(|value| value.as_str().to_owned());
