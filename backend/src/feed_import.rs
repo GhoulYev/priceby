@@ -1,6 +1,7 @@
 use chrono::Utc;
 use quick_xml::{events::Event, Reader};
 use sqlx::PgPool;
+use crate::product_identity::resolve_product;
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
@@ -197,56 +198,16 @@ pub async fn import_store_feed(
             !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()) && (8..=14).contains(&v.len())
         });
 
-        // Strong identity first: GTIN/barcode. If absent or unknown, use exact normalized title.
-        let existing_by_gtin: Option<uuid::Uuid> = if let Some(code) = gtin {
-            sqlx::query_scalar("SELECT id FROM products WHERE gtin = $1")
-                .bind(code)
-                .fetch_optional(&mut *tx)
-                .await?
-        } else {
-            None
-        };
-
-        let product_id: uuid::Uuid = if let Some(id) = existing_by_gtin {
-            sqlx::query(
-                r#"UPDATE products SET
-                    title = CASE WHEN length($2) > length(title) THEN $2 ELSE title END,
-                    brand = COALESCE(brand, $3),
-                    model = COALESCE(model, $4),
-                    updated_at = NOW()
-                   WHERE id = $1"#,
-            )
-            .bind(id)
-            .bind(title)
-            .bind(brand)
-            .bind(model)
-            .execute(&mut *tx)
-            .await?;
-            id
-        } else {
-            let id: uuid::Uuid = sqlx::query_scalar(
-                r#"
-                INSERT INTO products (title, brand, model, normalized_title, gtin)
-                VALUES ($1, $2, $3, $4, $5)
-                ON CONFLICT (normalized_title) DO UPDATE SET
-                    title = CASE WHEN length(EXCLUDED.title) > length(products.title)
-                                 THEN EXCLUDED.title ELSE products.title END,
-                    brand = COALESCE(products.brand, EXCLUDED.brand),
-                    model = COALESCE(products.model, EXCLUDED.model),
-                    gtin = COALESCE(products.gtin, EXCLUDED.gtin),
-                    updated_at = NOW()
-                RETURNING id
-                "#,
-            )
-            .bind(title)
-            .bind(brand)
-            .bind(model)
-            .bind(&normalized)
-            .bind(gtin)
-            .fetch_one(&mut *tx)
-            .await?;
-            id
-        };
+        // Exact variant identity first; GTIN alone is not sufficient to merge offers.
+        let product_id = resolve_product(
+            &mut *tx,
+            title,
+            brand,
+            model,
+            &normalized,
+            &normalized,
+            gtin,
+        ).await?;
 
         let availability = match item.available {
             Some(true) => "in_stock",
