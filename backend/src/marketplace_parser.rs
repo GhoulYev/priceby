@@ -328,14 +328,22 @@ fn product_variant_key(product: &Value, title: &str, brand: Option<&str>, model:
 }
 
 fn normalize_title(input: &str) -> String {
-    input
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut normalized = String::new();
+    let mut previous_is_alpha = false;
+    for character in input.to_lowercase().chars() {
+        if character.is_alphanumeric() {
+            let is_alpha = character.is_alphabetic();
+            if !normalized.is_empty() && is_alpha != previous_is_alpha {
+                normalized.push(' ');
+            }
+            normalized.push(character);
+            previous_is_alpha = is_alpha;
+        } else {
+            normalized.push(' ');
+            previous_is_alpha = false;
+        }
+    }
+    normalized.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Fetch and import an explicitly configured list of product URLs for an approved source.
@@ -818,6 +826,11 @@ mod tests {
     use super::{parse_product_page, product_variant_key, robots_path_allowed, robots_pattern_matches};
     use reqwest::Url;
     use serde_json::Value;
+
+    #[test]
+    fn normalizes_letters_and_digits_consistently() {
+        assert_eq!(super::normalize_title("iPhone17Pro 256GB"), "iphone 17 pro 256 gb");
+    }
 
     #[test]
     fn parses_schema_product_offer() {
