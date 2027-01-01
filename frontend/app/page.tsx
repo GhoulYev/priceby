@@ -35,8 +35,6 @@ type UsdRate = {
   source: string;
 };
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
-
 function money(value: number, currency: string) {
   return new Intl.NumberFormat("ru-BY", {
     style: "currency",
@@ -81,7 +79,7 @@ export default function Home() {
     setSearched(true);
     try {
       const response = await fetch(
-        `${API}/api/v1/search/offers?q=${encodeURIComponent(q)}&sort=${sort}&limit=200`
+        `/api/v1/search/offers?q=${encodeURIComponent(q)}&sort=${sort}&limit=200`
       );
       if (!response.ok) {
         const body = await response.json().catch(() => null);
@@ -104,7 +102,7 @@ export default function Home() {
     setLoadingMore(true);
     try {
       const response = await fetch(
-        `${API}/api/v1/search/offers?q=${encodeURIComponent(query.trim())}&sort=${sort}&limit=200&offset=${offers.length}`
+        `/api/v1/search/offers?q=${encodeURIComponent(query.trim())}&sort=${sort}&limit=200&offset=${offers.length}`
       );
       if (!response.ok) throw new Error("Не удалось загрузить следующие предложения");
       const data = await response.json();
@@ -117,12 +115,12 @@ export default function Home() {
   }
 
   useEffect(() => {
-    fetch(`${API}/api/v1/sources`)
+    fetch(`/api/v1/sources`)
       .then(response => response.ok ? response.json() : [])
       .then(data => setSources(Array.isArray(data) ? data : []))
       .catch(() => setSources([]));
 
-    fetch(`${API}/api/v1/rates/usd`)
+    fetch(`/api/v1/rates/usd`)
       .then(response => {
         if (!response.ok) throw new Error("Курс Нацбанка временно недоступен");
         return response.json();
