@@ -704,7 +704,7 @@ async fn import_sitemap_pages(
 
     let next_offset = ((start + take) % pages.len()) as i64;
     sqlx::query(
-        "UPDATE stores SET sitemap_offset=$2, last_attempt_at=NOW(), last_success_at=NOW(), last_imported_count=$3, last_error=NULL, updated_at=NOW() WHERE id=$1",
+        "UPDATE stores SET sitemap_offset=$2, last_attempt_at=NOW(), last_success_at=CASE WHEN $3 > 0 THEN NOW() ELSE last_success_at END, last_imported_count=$3, last_error=CASE WHEN $3 > 0 THEN NULL ELSE 'No supported Product/Offer records found' END, updated_at=NOW() WHERE id=$1",
     )
     .bind(store_id)
     .bind(next_offset)
