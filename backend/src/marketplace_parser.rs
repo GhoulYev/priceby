@@ -224,7 +224,7 @@ pub fn parse_product_page(
                 "meta[itemprop='priceCurrency'], meta[property='product:price:currency'], meta[name='currency']",
             ).unwrap_or_default().to_uppercase();
             let price_re = regex::Regex::new(
-                r"(?i)([0-9][0-9\\s\\u{00a0}]*(?:[,.][0-9]{2})?)\\s*(?:р\\.?|руб\\.?|byn|br|бел\\.?\\s*руб\\.?)",
+                r"(?i)([0-9][0-9\s\u{00a0}]*(?:[,.][0-9]{2})?)\s*(?:р\.?|руб\.?|byn|br|бел\.?\s*руб\.?)",
             )?;
             let visible_price = price_re.captures(&page_text).and_then(|capture| capture.get(1))
                 .map(|value| value.as_str().to_owned());
@@ -240,7 +240,7 @@ pub fn parse_product_page(
             if let Some(raw_price) = raw_price {
                 let normalized = raw_price
                     .replace(' ', "")
-                    .replace('\\u{00a0}', "")
+                    .replace('\u{00a0}', "")
                     .replace(',', ".");
                 if let Ok(price) = normalized.parse::<f64>() {
                     if price.is_finite() && price > 0.0 {
@@ -470,7 +470,7 @@ async fn load_robots_rules(
         } else if in_matching_group && (key == "allow" || key == "disallow") {
             group_has_rules = true;
             if !value.is_empty() {
-                let normalized = value.replace("\\*", "*").replace("\\_", "_");
+                let normalized = value.replace("\*", "*").replace("\_", "_");
                 rules.push((key == "allow", normalized));
             }
         }
