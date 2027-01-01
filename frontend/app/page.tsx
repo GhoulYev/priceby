@@ -18,17 +18,6 @@ type Offer = {
   checked_at: string;
 };
 
-type Source = {
-  name: string;
-  domain: string;
-  is_active: boolean;
-  requires_partner_access: boolean;
-  last_attempt_at: string | null;
-  last_success_at: string | null;
-  last_imported_count: number;
-  last_error: string | null;
-};
-
 type UsdRate = {
   usd_to_byn: number;
   date: string;
@@ -39,16 +28,24 @@ function money(value: number, currency: string) {
   return new Intl.NumberFormat("ru-BY", {
     style: "currency",
     currency,
-    maximumFractionDigits: currency === "USD" ? 2 : 2
+    maximumFractionDigits: 2,
   }).format(value);
 }
 
 function ProductImage({ src, alt }: { src?: string | null; alt: string }) {
   const [failed, setFailed] = useState(false);
-  if (!src || failed) {
-    return <span className="image-placeholder" aria-label="Изображение недоступно">Нет фото</span>;
-  }
-  return <img className="product-image" src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+  if (!src || failed) return <div className="image-placeholder" aria-hidden="true" />;
+  return (
+    <img
+      className="product-image"
+      src={src}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
 }
 
 function availabilityLabel(value: Offer["availability"]) {
@@ -62,9 +59,7 @@ export default function Home() {
   const [sort, setSort] = useState("relevance");
   const [offers, setOffers] = useState<Offer[]>([]);
   const [total, setTotal] = useState(0);
-  const [sources, setSources] = useState<Source[]>([]);
   const [rate, setRate] = useState<UsdRate | null>(null);
-  const [rateError, setRateError] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
@@ -73,7 +68,7 @@ export default function Home() {
   async function search(event?: FormEvent) {
     event?.preventDefault();
     const q = query.trim();
-    if (!q) return;
+    if (!q || loading) return;
     setLoading(true);
     setError("");
     setSearched(true);
@@ -86,10 +81,10 @@ export default function Home() {
         throw new Error(body?.error || "Не удалось выполнить поиск");
       }
       const data = await response.json();
-      setOffers(data.items ?? []);
-      setTotal(data.total ?? 0);
+      setOffers(Array.isArray(data.items) ? data.items : []);
+      setTotal(Number(data.total) || 0);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка соединения с сервером");
+      setError(e instanceof Error ? e.message : "Ошибка соединения");
       setOffers([]);
       setTotal(0);
     } finally {
@@ -98,128 +93,125 @@ export default function Home() {
   }
 
   async function loadMore() {
-    if (loadingMore || offers.length >= total) return;
+    if (loadingMore || loading || offers.length >= total) return;
     setLoadingMore(true);
+    setError("");
     try {
       const response = await fetch(
         `/api/v1/search/offers?q=${encodeURIComponent(query.trim())}&sort=${sort}&limit=200&offset=${offers.length}`
       );
-      if (!response.ok) throw new Error("Не удалось загрузить следующие предложения");
+      if (!response.ok) throw new Error("Не удалось загрузить предложения");
       const data = await response.json();
-      setOffers(current => [...current, ...(data.items ?? [])]);
+      setOffers(current => [...current, ...(Array.isArray(data.items) ? data.items : [])]);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка загрузки предложений");
+      setError(e instanceof Error ? e.message : "Ошибка загрузки");
     } finally {
       setLoadingMore(false);
     }
   }
 
   useEffect(() => {
-    fetch(`/api/v1/sources`)
-      .then(response => response.ok ? response.json() : [])
-      .then(data => setSources(Array.isArray(data) ? data : []))
-      .catch(() => setSources([]));
-
-    fetch(`/api/v1/rates/usd`)
-      .then(response => {
-        if (!response.ok) throw new Error("Курс Нацбанка временно недоступен");
-        return response.json();
-      })
-      .then(data => setRate(data))
-      .catch(e => setRateError(e instanceof Error ? e.message : "Курс USD недоступен"));
+    fetch("/api/v1/rates/usd")
+      .then(response => response.ok ? response.json() : null)
+      .then(data => data && setRate(data))
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
-    if (searched) search();
-    // Re-run the current query only when the sort changes.
+    if (searched) void search();
+    // Search again after changing the sort order.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sort]);
 
   return (
-    <main className="shell">
-      <header className="header">
-        <a className="brand" href="/">Price<span>BY</span></a>
-        <div className="tagline">Сравни цены в белорусских магазинах</div>
-      </header>
-
-      <section className="hero">
-        <h1>Найди дешевле.</h1>
-        <p>Один поиск — все найденные предложения магазинов Беларуси.</p>
-        <form className="search" onSubmit={search}>
-          <input
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            placeholder="Например, RTX 3070 или Apple iPhone 17 Pro"
-            aria-label="Поиск товаров"
-          />
-          <button disabled={loading || !query.trim()}>{loading ? "Ищем…" : "Найти"}</button>
-        </form>
-        <div className="hint">Поиск по названию, бренду и модели · предложения сгруппированы по магазинам</div>
-        <div className="rate-status">
-          {rate ? <>1 USD = {money(rate.usd_to_byn, "BYN")} · курс Нацбанка на {new Date(rate.date).toLocaleDateString("ru-BY")}</> : rateError || "Загружаем официальный курс USD…"}
-        </div>
-        {sources.length > 0 && (
-          <div className="source-status" aria-live="polite">
-            Источники данных: {sources.filter(source => source.is_active && !source.requires_partner_access).length} активных из {sources.length} — {sources.filter(source => source.is_active && !source.requires_partner_access).map(source => source.name).join(", ")}
-            {sources.some(source => source.last_error) && <span> · Есть ошибки импорта</span>}
+    <main className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="/" aria-label="PriceBY — главная">
+          price<span>by</span>
+        </a>
+        {rate && (
+          <div className="exchange-rate" title={`Курс Нацбанка на ${new Date(rate.date).toLocaleDateString("ru-BY")}`}>
+            USD <strong>{money(rate.usd_to_byn, "BYN")}</strong>
           </div>
         )}
+      </header>
+
+      <section className={`search-area ${searched ? "search-area-compact" : ""}`}>
+        {!searched && <h1>Найди лучшую цену</h1>}
+        <form className="search-form" onSubmit={search}>
+          <input
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            placeholder="Название, бренд или модель"
+            aria-label="Поиск товаров"
+            autoComplete="off"
+            enterKeyHint="search"
+          />
+          <button type="submit" disabled={loading || !query.trim()} aria-label="Найти">
+            {loading ? <span className="spinner" /> : "Найти"}
+          </button>
+        </form>
       </section>
 
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error-message" role="alert">{error}</div>}
 
       {searched && (
         <section className="results">
-          <div className="section-head">
-            <div>
-              <h2>Предложения магазинов</h2>
-              <span>{total} вариантов покупки</span>
+          <div className="results-toolbar">
+            <div className="results-count">
+              {loading ? "Ищем…" : <><strong>{total.toLocaleString("ru-BY")}</strong> предложений</>}
             </div>
-            <select value={sort} onChange={e => setSort(e.target.value)} aria-label="Сортировка">
-              <option value="relevance">По релевантности</option>
+            <select value={sort} onChange={event => setSort(event.target.value)} aria-label="Сортировка">
+              <option value="relevance">Сначала подходящие</option>
               <option value="price_asc">Сначала дешевле</option>
               <option value="price_desc">Сначала дороже</option>
             </select>
           </div>
 
-          {offers.length === 0 && !loading ? (
-            <div className="empty">
-              <strong>Предложений пока не найдено.</strong>
-              <p>Попробуйте другое название или модель. Результаты зависят от подключённых источников и доступности товарных данных.</p>
-            </div>
+          {loading && offers.length === 0 ? (
+            <div className="loading-state"><span className="spinner" /> Поиск товаров</div>
+          ) : offers.length === 0 ? (
+            <div className="empty-state">Ничего не найдено</div>
           ) : (
             <div className="offer-list">
               {offers.map(offer => (
-                <article className="offer" key={offer.id}>
-                  <div className="offer-image-wrap">
+                <article className="offer-card" key={offer.id}>
+                  <div className="offer-image">
                     <ProductImage src={offer.image_url} alt={offer.title} />
                   </div>
-                  <div className="offer-details">
-                    <strong className="offer-title">{offer.title}</strong>
-                    {(offer.brand || offer.model) && <small>{[offer.brand, offer.model].filter(Boolean).join(" · ")}</small>}
-                    <small className="store-name">{offer.store_name} · {offer.store_domain}</small>
-                    <small className={offer.availability === "in_stock" ? "availability in-stock" : "availability"}>{availabilityLabel(offer.availability)}</small>
-                    <small className="updated-at">Обновлено: {new Date(offer.checked_at).toLocaleString("ru-BY")}</small>
+                  <div className="offer-info">
+                    <h2>{offer.title}</h2>
+                    {(offer.brand || offer.model) && (
+                      <div className="offer-variant">{[offer.brand, offer.model].filter(Boolean).join(" · ")}</div>
+                    )}
+                    <div className="offer-store">{offer.store_name}</div>
+                    <div className={`offer-stock ${offer.availability === "in_stock" ? "is-available" : ""}`}>
+                      {availabilityLabel(offer.availability)}
+                    </div>
                   </div>
-                  <div className="offer-prices">
-                    <strong>{money(offer.price, "BYN")}</strong>
-                    {rate && <span>{money(offer.price / rate.usd_to_byn, "USD")}</span>}
+                  <div className="offer-buy">
+                    <div className="price-byn">{money(offer.price, "BYN")}</div>
+                    {rate && <div className="price-usd">{money(offer.price / rate.usd_to_byn, "USD")}</div>}
+                    <a href={offer.product_url} target="_blank" rel="noopener noreferrer">
+                      В магазин <span aria-hidden="true">↗</span>
+                    </a>
                   </div>
-                  <a className="store-button" href={offer.product_url} target="_blank" rel="noopener noreferrer">Перейти в магазин</a>
                 </article>
               ))}
             </div>
           )}
-          {total > offers.length && <div className="load-more-wrap"><button className="load-more" onClick={loadMore} disabled={loadingMore}>{loadingMore ? "Загружаем…" : `Показать ещё (${total - offers.length})`}</button></div>}
+
+          {total > offers.length && (
+            <button className="load-more" onClick={loadMore} disabled={loadingMore || loading}>
+              {loadingMore ? "Загрузка…" : "Показать ещё"}
+            </button>
+          )}
         </section>
       )}
 
-      <footer>
-        <p>PriceBY — независимый бесплатный поисковый проект. Мы не продаём товары и не принимаем оплату.</p>
-        <nav className="footer-links" aria-label="Информация о проекте">
-          <a href="/about">О проекте</a><a href="/terms">Условия использования</a><a href="/privacy">Конфиденциальность</a><a href="/copyright">Авторские права</a>
-        </nav>
-        <small>Цены, наличие и изображения предоставляются для ознакомления. Проверяйте информацию на сайте продавца.</small>
+      <footer className="footer">
+        <a href="/about">О проекте</a>
+        <a href="/privacy">Конфиденциальность</a>
       </footer>
     </main>
   );

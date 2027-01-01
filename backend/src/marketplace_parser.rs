@@ -1,6 +1,7 @@
 //! Parser for public product pages that expose Schema.org Product JSON-LD.
 //! It deliberately does not bypass login, CAPTCHA, bot protection or paywalls.
 
+use crate::product_identity::resolve_product;
 use reqwest::Url;
 use scraper::{Html, Selector};
 use serde::Serialize;
@@ -15,6 +16,7 @@ pub struct ParsedMarketplaceOffer {
     pub title: String,
     pub brand: Option<String>,
     pub model: Option<String>,
+    pub variant_key: String,
     pub gtin: Option<String>,
     pub price: f64,
     pub currency: String,
@@ -138,6 +140,7 @@ pub fn parse_product_page(
         };
         let brand = text(product.get("brand"));
         let model = text(product.get("model").or_else(|| product.get("mpn")));
+        let variant_key = product_variant_key(&product, &title, brand.as_deref(), model.as_deref());
         let image_url = external_image_url(product.get("image"), &base);
         let gtin = ["gtin", "gtin13", "gtin14", "gtin12", "gtin8", "barcode"]
             .iter()
@@ -175,6 +178,7 @@ pub fn parse_product_page(
                 title: title.clone(),
                 brand: brand.clone(),
                 model: model.clone(),
+                variant_key: variant_key.clone(),
                 gtin: gtin.clone(),
                 price,
                 currency,
@@ -185,13 +189,24 @@ pub fn parse_product_page(
         }
     }
     if result.is_empty() {
-        if let Some(title) = document
+        let first_text = |selector: &str| -> Option<String> {
+            Selector::parse(selector).ok().and_then(|selector| {
+                document.select(&selector).next().and_then(|node| {
+                    node.value()
+                        .attr("content")
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_owned)
+                })
+            })
+        };
+        let title = document
             .select(&Selector::parse("h1").expect("valid selector"))
             .next()
             .map(|node| node.text().collect::<String>().trim().to_owned())
             .filter(|value| !value.is_empty())
-        {
-            // Some stores omit JSON-LD and expose price in the SEO description.
+            .or_else(|| first_text("meta[property='og:title'], meta[name='twitter:title']"));
+        if let Some(title) = title {
             let mut page_text = document.root_element().text().collect::<Vec<_>>().join(" ");
             let meta_selector =
                 Selector::parse("meta[name='description'], meta[property='og:description']")
@@ -202,57 +217,90 @@ pub fn parse_product_page(
                     page_text.push_str(content);
                 }
             }
-            // Accept only an amount explicitly followed by a BYN marker.
-            let price_re =
-                regex::Regex::new(r"(?i)([0-9][0-9\s]*(?:[,.][0-9]{2})?)\s*(?:р\.?|руб\.?|byn|Ҕ)")?;
-            if let Some(raw_price) = price_re.captures(&page_text).and_then(|c| c.get(1)) {
+
+            let meta_price = first_text(
+                "meta[itemprop='price'], meta[property='product:price:amount'], meta[name='price']",
+            );
+            let meta_currency = first_text(
+                "meta[itemprop='priceCurrency'], meta[property='product:price:currency'], meta[name='currency']",
+            ).unwrap_or_default().to_uppercase();
+            let price_re = regex::Regex::new(
+                r"(?i)([0-9][0-9\s]*(?:[,.][0-9]{2})?)\s*(?:р\.?|руб\.?|byn|br|бел\.?\s*руб\.?|Ҕ)",
+            )?;
+            let visible_price = price_re
+                .captures(&page_text)
+                .and_then(|capture| capture.get(1))
+                .map(|value| value.as_str().to_owned());
+            let (raw_price, currency) = if let Some(value) = meta_price {
+                if meta_currency == "BYN" {
+                    (Some(value), "BYN")
+                } else {
+                    (visible_price, "BYN")
+                }
+            } else {
+                (visible_price, "BYN")
+            };
+            if let Some(raw_price) = raw_price {
                 let normalized = raw_price
-                    .as_str()
                     .replace(' ', "")
                     .replace('\u{00a0}', "")
                     .replace(',', ".");
                 if let Ok(price) = normalized.parse::<f64>() {
                     if price.is_finite() && price > 0.0 {
+                        let stock_meta = first_text(
+                            "meta[itemprop='availability'], meta[property='product:availability']",
+                        )
+                        .unwrap_or_default()
+                        .to_lowercase();
                         let lower = page_text.to_lowercase();
-                        let stock = if lower.contains("нет в наличии")
+                        let stock = if stock_meta.contains("outofstock")
+                            || lower.contains("нет в наличии")
                             || lower.contains("нет в продаже")
                             || lower.contains("out of stock")
                         {
                             "out_of_stock"
-                        } else if lower.contains("в наличии") || lower.contains("есть в наличии")
+                        } else if stock_meta.contains("instock")
+                            || lower.contains("в наличии")
+                            || lower.contains("есть в наличии")
                         {
                             "in_stock"
                         } else {
                             "unknown"
                         };
-                        let external_id = base
+                        let product_url = document
+                            .select(
+                                &Selector::parse("link[rel='canonical']").expect("valid selector"),
+                            )
+                            .next()
+                            .and_then(|node| node.value().attr("href"))
+                            .and_then(|value| base.join(value).ok())
+                            .filter(|url| {
+                                url.scheme() == "https" && url.host_str() == base.host_str()
+                            })
+                            .unwrap_or_else(|| base.clone());
+                        let external_id = product_url
                             .path_segments()
                             .and_then(|mut parts| parts.next_back())
+                            .filter(|value| !value.is_empty())
                             .unwrap_or("product")
                             .to_owned();
                         result.push(ParsedMarketplaceOffer {
                             external_id,
+                            variant_key: normalize_title(&title),
                             title,
                             brand: None,
                             model: None,
                             gtin: None,
                             price,
-                            currency: "BYN".to_owned(),
-                            product_url: base.to_string(),
+                            currency: currency.to_owned(),
+                            product_url: product_url.to_string(),
                             availability: stock.to_owned(),
-                            image_url: document
-                                .select(
-                                    &Selector::parse("meta[property='og:image']")
-                                        .expect("valid meta selector"),
-                                )
-                                .next()
-                                .and_then(|node| node.value().attr("content"))
-                                .and_then(|value| {
-                                    external_image_url(
-                                        Some(&Value::String(value.to_owned())),
-                                        &base,
-                                    )
-                                }),
+                            image_url: first_text(
+                                "meta[property='og:image'], meta[name='twitter:image']",
+                            )
+                            .and_then(|value| {
+                                external_image_url(Some(&Value::String(value)), &base)
+                            }),
                         });
                     }
                 }
@@ -263,15 +311,67 @@ pub fn parse_product_page(
     Ok(result)
 }
 
+fn product_variant_key(
+    product: &Value,
+    title: &str,
+    brand: Option<&str>,
+    model: Option<&str>,
+) -> String {
+    let mut parts = Vec::new();
+    if let Some(value) = brand {
+        parts.push(value.to_owned());
+    }
+    parts.push(title.to_owned());
+    if let Some(value) = model {
+        parts.push(value.to_owned());
+    }
+    for key in ["color", "size"] {
+        if let Some(value) = text(product.get(key)) {
+            parts.push(value);
+        }
+    }
+    if let Some(properties) = product.get("additionalProperty") {
+        let values: Vec<&Value> = match properties {
+            Value::Array(items) => items.iter().collect(),
+            Value::Object(_) => vec![properties],
+            _ => Vec::new(),
+        };
+        for property in values {
+            let name = text(property.get("name").or_else(|| property.get("propertyID")))
+                .unwrap_or_default();
+            let normalized_name = name.to_lowercase();
+            if [
+                "color", "colour", "storage", "memory", "capacity", "size", "edition", "variant",
+            ]
+            .iter()
+            .any(|needle| normalized_name.contains(needle))
+            {
+                if let Some(value) = text(property.get("value")) {
+                    parts.push(format!("{name} {value}"));
+                }
+            }
+        }
+    }
+    normalize_title(&parts.join(" "))
+}
+
 fn normalize_title(input: &str) -> String {
-    input
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut normalized = String::new();
+    let mut previous_is_alpha = false;
+    for character in input.to_lowercase().chars() {
+        if character.is_alphanumeric() {
+            let is_alpha = character.is_alphabetic();
+            if !normalized.is_empty() && is_alpha != previous_is_alpha {
+                normalized.push(' ');
+            }
+            normalized.push(character);
+            previous_is_alpha = is_alpha;
+        } else {
+            normalized.push(' ');
+            previous_is_alpha = false;
+        }
+    }
+    normalized.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Fetch and import an explicitly configured list of product URLs for an approved source.
@@ -318,33 +418,16 @@ pub async fn import_configured_pages(
                 continue;
             }
             let mut tx = pool.begin().await?;
-            let product_id: uuid::Uuid = if let Some(gtin) = item
-                .gtin
-                .as_deref()
-                .filter(|v| v.chars().all(|c| c.is_ascii_digit()) && (8..=14).contains(&v.len()))
-            {
-                if let Some(id) = sqlx::query_scalar("SELECT id FROM products WHERE gtin = $1")
-                    .bind(gtin)
-                    .fetch_optional(&mut *tx)
-                    .await?
-                {
-                    id
-                } else {
-                    sqlx::query_scalar(r#"INSERT INTO products (title, brand, model, normalized_title, gtin)
-                        VALUES ($1,$2,$3,$4,$5) ON CONFLICT (normalized_title) DO UPDATE SET
-                        brand=COALESCE(products.brand,EXCLUDED.brand), model=COALESCE(products.model,EXCLUDED.model),
-                        gtin=COALESCE(products.gtin,EXCLUDED.gtin), updated_at=NOW() RETURNING id"#)
-                        .bind(&item.title).bind(&item.brand).bind(&item.model).bind(&normalized).bind(gtin)
-                        .fetch_one(&mut *tx).await?
-                }
-            } else {
-                sqlx::query_scalar(r#"INSERT INTO products (title, brand, model, normalized_title)
-                    VALUES ($1,$2,$3,$4) ON CONFLICT (normalized_title) DO UPDATE SET
-                    brand=COALESCE(products.brand,EXCLUDED.brand), model=COALESCE(products.model,EXCLUDED.model),
-                    updated_at=NOW() RETURNING id"#)
-                    .bind(&item.title).bind(&item.brand).bind(&item.model).bind(&normalized)
-                    .fetch_one(&mut *tx).await?
-            };
+            let product_id = resolve_product(
+                &mut *tx,
+                &item.title,
+                item.brand.as_deref(),
+                item.model.as_deref(),
+                &normalized,
+                &item.variant_key,
+                item.gtin.as_deref(),
+            )
+            .await?;
             sqlx::query(r#"INSERT INTO offers
                 (product_id,store_id,external_id,price,currency,product_url,availability,image_url,is_active,checked_at,updated_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,NOW(),NOW())
@@ -359,8 +442,6 @@ pub async fn import_configured_pages(
         }
         sleep(Duration::from_millis(1200)).await;
     }
-    sqlx::query("UPDATE stores SET last_attempt_at=NOW(),last_success_at=NOW(),last_imported_count=$2,last_error=NULL,updated_at=NOW() WHERE id=$1")
-        .bind(store_id).bind(imported as i64).execute(pool).await?;
     Ok(imported)
 }
 
@@ -470,60 +551,27 @@ async fn import_offer(
     }
 
     let mut tx = pool.begin().await?;
-    let product_id: uuid::Uuid = if let Some(gtin) = item.gtin.as_deref().filter(|value| {
-        value.chars().all(|c| c.is_ascii_digit()) && (8..=14).contains(&value.len())
-    }) {
-        if let Some(id) = sqlx::query_scalar("SELECT id FROM products WHERE gtin = $1")
-            .bind(gtin)
-            .fetch_optional(&mut *tx)
-            .await?
-        {
-            id
-        } else {
-            sqlx::query_scalar(
-                r#"INSERT INTO products (title, brand, model, normalized_title, gtin)
-                   VALUES ($1,$2,$3,$4,$5)
-                   ON CONFLICT (normalized_title) DO UPDATE SET
-                   brand=COALESCE(products.brand,EXCLUDED.brand),
-                   model=COALESCE(products.model,EXCLUDED.model),
-                   gtin=COALESCE(products.gtin,EXCLUDED.gtin),
-                   updated_at=NOW() RETURNING id"#,
-            )
-            .bind(&item.title)
-            .bind(&item.brand)
-            .bind(&item.model)
-            .bind(&normalized)
-            .bind(gtin)
-            .fetch_one(&mut *tx)
-            .await?
-        }
-    } else {
-        sqlx::query_scalar(
-            r#"INSERT INTO products (title, brand, model, normalized_title)
-               VALUES ($1,$2,$3,$4)
-               ON CONFLICT (normalized_title) DO UPDATE SET
-               brand=COALESCE(products.brand,EXCLUDED.brand),
-               model=COALESCE(products.model,EXCLUDED.model),
-               updated_at=NOW() RETURNING id"#,
-        )
-        .bind(&item.title)
-        .bind(&item.brand)
-        .bind(&item.model)
-        .bind(&normalized)
-        .fetch_one(&mut *tx)
-        .await?
-    };
-
+    let product_id = resolve_product(
+        &mut *tx,
+        &item.title,
+        item.brand.as_deref(),
+        item.model.as_deref(),
+        &normalized,
+        &item.variant_key,
+        item.gtin.as_deref(),
+    )
+    .await?;
     sqlx::query(
         r#"INSERT INTO offers
-           (product_id,store_id,external_id,price,currency,product_url,availability,is_active,checked_at,updated_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,TRUE,NOW(),NOW())
+           (product_id,store_id,external_id,price,currency,product_url,availability,image_url,is_active,checked_at,updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,NOW(),NOW())
            ON CONFLICT (store_id,external_id) DO UPDATE SET
            product_id=EXCLUDED.product_id,
            price=EXCLUDED.price,
            currency=EXCLUDED.currency,
            product_url=EXCLUDED.product_url,
            availability=EXCLUDED.availability,
+           image_url=COALESCE(EXCLUDED.image_url,offers.image_url),
            is_active=TRUE,
            checked_at=NOW(),
            updated_at=NOW()"#,
@@ -535,9 +583,11 @@ async fn import_offer(
     .bind(&item.currency)
     .bind(&item.product_url)
     .bind(&item.availability)
+    .bind(&item.image_url)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+
     Ok(())
 }
 
@@ -692,7 +742,7 @@ async fn import_sitemap_pages(
 
     let next_offset = ((start + take) % pages.len()) as i64;
     sqlx::query(
-        "UPDATE stores SET sitemap_offset=$2, last_attempt_at=NOW(), last_success_at=NOW(), last_imported_count=$3, last_error=NULL, updated_at=NOW() WHERE id=$1",
+        "UPDATE stores SET sitemap_offset=$2, last_attempt_at=NOW(), last_success_at=CASE WHEN $3 > 0 THEN NOW() ELSE last_success_at END, last_imported_count=$3, last_error=CASE WHEN $3 > 0 THEN NULL ELSE 'No supported Product/Offer records found' END, updated_at=NOW() WHERE id=$1",
     )
     .bind(store_id)
     .bind(next_offset)
@@ -762,11 +812,33 @@ pub async fn refresh_schema_sources(pool: &PgPool) {
                 .await;
 
                 match result {
-                    Ok(count) => tracing::info!("Imported {count} offers from {domain}"),
+                    Ok(count) if count > 0 => {
+                        let _ = sqlx::query(
+                            "UPDATE stores SET last_attempt_at=NOW(),last_success_at=NOW(),last_imported_count=$2,last_error=NULL,updated_at=NOW() WHERE id=$1",
+                        )
+                        .bind(id)
+                        .bind(count as i64)
+                        .execute(pool)
+                        .await;
+                        tracing::info!("Imported {count} offers from {domain}");
+                    }
+                    Ok(_) => {
+                        let message =
+                            "No supported Product/Offer records found in the allowed pages"
+                                .to_owned();
+                        let _ = sqlx::query(
+                            "UPDATE stores SET last_attempt_at=NOW(),last_imported_count=0,last_error=$2,updated_at=NOW() WHERE id=$1",
+                        )
+                        .bind(id)
+                        .bind(&message)
+                        .execute(pool)
+                        .await;
+                        tracing::warn!("No supported product offers found for {domain}");
+                    }
                     Err(error) => {
                         let message = format!("{error:#}");
                         let _ = sqlx::query(
-                            "UPDATE stores SET last_attempt_at=NOW(),last_error=$2 WHERE id=$1",
+                            "UPDATE stores SET last_attempt_at=NOW(),last_error=$2,updated_at=NOW() WHERE id=$1",
                         )
                         .bind(id)
                         .bind(&message)
@@ -783,8 +855,19 @@ pub async fn refresh_schema_sources(pool: &PgPool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_product_page, robots_path_allowed, robots_pattern_matches};
+    use super::{
+        parse_product_page, product_variant_key, robots_path_allowed, robots_pattern_matches,
+    };
     use reqwest::Url;
+    use serde_json::Value;
+
+    #[test]
+    fn normalizes_letters_and_digits_consistently() {
+        assert_eq!(
+            super::normalize_title("iPhone17Pro 256GB"),
+            "iphone 17 pro 256 gb"
+        );
+    }
 
     #[test]
     fn parses_schema_product_offer() {
@@ -838,6 +921,46 @@ mod tests {
         assert_eq!(offers.len(), 1);
         assert_eq!(offers[0].title, "Apple iPhone 14 128GB (желтый)");
         assert_eq!(offers[0].price, 1730.0);
+    }
+
+    #[test]
+    fn parses_price_and_stock_from_product_meta_tags() {
+        let html = r#"<html><head>
+          <meta property="og:title" content="Phone Z 256GB Black">
+          <meta property="product:price:amount" content="2499.90">
+          <meta property="product:price:currency" content="BYN">
+          <meta property="product:availability" content="https://schema.org/InStock">
+        </head><body></body></html>"#;
+        let offers = parse_product_page(html, "https://rtk.by/catalog/phone-z").unwrap();
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].title, "Phone Z 256GB Black");
+        assert_eq!(offers[0].price, 2499.90);
+        assert_eq!(offers[0].currency, "BYN");
+        assert_eq!(offers[0].availability, "in_stock");
+    }
+
+    #[test]
+    fn product_variant_key_includes_color_and_storage_attributes() {
+        let black: Value = serde_json::from_str(
+            r#"{
+            "@type":"Product","name":"Phone Z","model":"Z",
+            "additionalProperty":[{"@type":"PropertyValue","name":"Color","value":"Black"},
+                                  {"@type":"PropertyValue","name":"Storage","value":"256 GB"}]
+        }"#,
+        )
+        .unwrap();
+        let silver: Value = serde_json::from_str(
+            r#"{
+            "@type":"Product","name":"Phone Z","model":"Z",
+            "additionalProperty":[{"@type":"PropertyValue","name":"Color","value":"Silver"},
+                                  {"@type":"PropertyValue","name":"Storage","value":"256 GB"}]
+        }"#,
+        )
+        .unwrap();
+        assert_ne!(
+            product_variant_key(&black, "Phone Z", Some("Brand"), Some("Z")),
+            product_variant_key(&silver, "Phone Z", Some("Brand"), Some("Z"))
+        );
     }
 
     #[test]

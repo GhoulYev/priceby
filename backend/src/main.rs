@@ -13,6 +13,7 @@ use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use uuid::Uuid;
 mod feed_import;
 mod marketplace_parser;
+mod product_identity;
 
 #[derive(Clone)]
 struct AppState {
