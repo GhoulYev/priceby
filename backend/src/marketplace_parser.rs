@@ -95,9 +95,7 @@ fn collect_products(v: &Value, out: &mut Vec<Value>) {
 }
 
 fn availability(value: Option<&Value>) -> &'static str {
-    let s = text(value)
-                        .unwrap_or_default()
-                        .to_lowercase();
+    let s = text(value).unwrap_or_default().to_lowercase();
     if s.contains("instock") || s.contains("limitedavailability") {
         "in_stock"
     } else if s.contains("outofstock") || s.contains("soldout") || s.contains("discontinued") {
