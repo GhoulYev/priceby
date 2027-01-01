@@ -24,7 +24,7 @@ services:
       PORT: ${PORT:-8080}
       RUST_LOG: ${RUST_LOG:-info,tower_http=info}
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
