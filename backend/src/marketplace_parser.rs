@@ -299,8 +299,9 @@ pub fn parse_product_page(
 }
 
 fn product_variant_key(product: &Value, title: &str, brand: Option<&str>, model: Option<&str>) -> String {
-    let mut parts = vec![title.to_owned()];
+    let mut parts = Vec::new();
     if let Some(value) = brand { parts.push(value.to_owned()); }
+    parts.push(title.to_owned());
     if let Some(value) = model { parts.push(value.to_owned()); }
     for key in ["color", "size"] {
         if let Some(value) = text(product.get(key)) { parts.push(value); }
