@@ -470,7 +470,7 @@ async fn load_robots_rules(
         } else if in_matching_group && (key == "allow" || key == "disallow") {
             group_has_rules = true;
             if !value.is_empty() {
-                let normalized = value.replace("\*", "*").replace("\_", "_");
+                let normalized = value.replace("\\*", "*").replace("\\_", "_");
                 rules.push((key == "allow", normalized));
             }
         }
