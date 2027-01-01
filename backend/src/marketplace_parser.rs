@@ -249,7 +249,9 @@ pub fn parse_product_page(
                     if price.is_finite() && price > 0.0 {
                         let stock_meta = first_text(
                             "meta[itemprop='availability'], meta[property='product:availability']",
-                        ).unwrap_or_default().to_lowercase();
+                        )
+                        .unwrap_or_default()
+                        .to_lowercase();
                         let lower = page_text.to_lowercase();
                         let stock = if stock_meta.contains("outofstock")
                             || lower.contains("нет в наличии")
