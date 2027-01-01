@@ -189,13 +189,23 @@ pub fn parse_product_page(
         }
     }
     if result.is_empty() {
-        if let Some(title) = document
+        let first_text = |selector: &str| -> Option<String> {
+            Selector::parse(selector).ok().and_then(|selector| {
+                document.select(&selector).next().and_then(|node| {
+                    node.value().attr("content")
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_owned)
+                })
+            })
+        };
+        let title = document
             .select(&Selector::parse("h1").expect("valid selector"))
             .next()
             .map(|node| node.text().collect::<String>().trim().to_owned())
             .filter(|value| !value.is_empty())
-        {
-            // Some stores omit JSON-LD and expose price in the SEO description.
+            .or_else(|| first_text("meta[property='og:title'], meta[name='twitter:title']"));
+        if let Some(title) = title {
             let mut page_text = document.root_element().text().collect::<Vec<_>>().join(" ");
             let meta_selector =
                 Selector::parse("meta[name='description'], meta[property='og:description']")
@@ -206,32 +216,63 @@ pub fn parse_product_page(
                     page_text.push_str(content);
                 }
             }
-            // Accept only an amount explicitly followed by a BYN marker.
-            let price_re =
-                regex::Regex::new(r"(?i)([0-9][0-9\s]*(?:[,.][0-9]{2})?)\s*(?:р\.?|руб\.?|byn|Ҕ)")?;
-            if let Some(raw_price) = price_re.captures(&page_text).and_then(|c| c.get(1)) {
+
+            let meta_price = first_text(
+                "meta[itemprop='price'], meta[property='product:price:amount'], meta[name='price']",
+            );
+            let meta_currency = first_text(
+                "meta[itemprop='priceCurrency'], meta[property='product:price:currency'], meta[name='currency']",
+            ).unwrap_or_default().to_uppercase();
+            let price_re = regex::Regex::new(
+                r"(?i)([0-9][0-9\\s\\u{00a0}]*(?:[,.][0-9]{2})?)\\s*(?:р\\.?|руб\\.?|byn|br|бел\\.?\\s*руб\\.?)",
+            )?;
+            let visible_price = price_re.captures(&page_text).and_then(|capture| capture.get(1))
+                .map(|value| value.as_str().to_owned());
+            let (raw_price, currency) = if let Some(value) = meta_price {
+                if meta_currency == "BYN" {
+                    (Some(value), "BYN")
+                } else {
+                    (visible_price, "BYN")
+                }
+            } else {
+                (visible_price, "BYN")
+            };
+            if let Some(raw_price) = raw_price {
                 let normalized = raw_price
-                    .as_str()
                     .replace(' ', "")
-                    .replace('\u{00a0}', "")
+                    .replace('\\u{00a0}', "")
                     .replace(',', ".");
                 if let Ok(price) = normalized.parse::<f64>() {
                     if price.is_finite() && price > 0.0 {
+                        let stock_meta = first_text(
+                            "meta[itemprop='availability'], meta[property='product:availability']",
+                        ).unwrap_or_default().to_lowercase();
                         let lower = page_text.to_lowercase();
-                        let stock = if lower.contains("нет в наличии")
+                        let stock = if stock_meta.contains("outofstock")
+                            || lower.contains("нет в наличии")
                             || lower.contains("нет в продаже")
                             || lower.contains("out of stock")
                         {
                             "out_of_stock"
-                        } else if lower.contains("в наличии") || lower.contains("есть в наличии")
+                        } else if stock_meta.contains("instock")
+                            || lower.contains("в наличии")
+                            || lower.contains("есть в наличии")
                         {
                             "in_stock"
                         } else {
                             "unknown"
                         };
-                        let external_id = base
+                        let product_url = document
+                            .select(&Selector::parse("link[rel='canonical']").expect("valid selector"))
+                            .next()
+                            .and_then(|node| node.value().attr("href"))
+                            .and_then(|value| base.join(value).ok())
+                            .filter(|url| url.scheme() == "https" && url.host_str() == base.host_str())
+                            .unwrap_or_else(|| base.clone());
+                        let external_id = product_url
                             .path_segments()
                             .and_then(|mut parts| parts.next_back())
+                            .filter(|value| !value.is_empty())
                             .unwrap_or("product")
                             .to_owned();
                         result.push(ParsedMarketplaceOffer {
@@ -242,22 +283,11 @@ pub fn parse_product_page(
                             model: None,
                             gtin: None,
                             price,
-                            currency: "BYN".to_owned(),
-                            product_url: base.to_string(),
+                            currency: currency.to_owned(),
+                            product_url: product_url.to_string(),
                             availability: stock.to_owned(),
-                            image_url: document
-                                .select(
-                                    &Selector::parse("meta[property='og:image']")
-                                        .expect("valid meta selector"),
-                                )
-                                .next()
-                                .and_then(|node| node.value().attr("content"))
-                                .and_then(|value| {
-                                    external_image_url(
-                                        Some(&Value::String(value.to_owned())),
-                                        &base,
-                                    )
-                                }),
+                            image_url: first_text("meta[property='og:image'], meta[name='twitter:image']")
+                                .and_then(|value| external_image_url(Some(&Value::String(value)), &base)),
                         });
                     }
                 }
