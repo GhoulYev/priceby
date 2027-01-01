@@ -815,8 +815,9 @@ pub async fn refresh_schema_sources(pool: &PgPool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_product_page, robots_path_allowed, robots_pattern_matches};
+    use super::{parse_product_page, product_variant_key, robots_path_allowed, robots_pattern_matches};
     use reqwest::Url;
+    use serde_json::Value;
 
     #[test]
     fn parses_schema_product_offer() {
