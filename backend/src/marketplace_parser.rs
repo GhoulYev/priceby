@@ -1,12 +1,12 @@
 //! Parser for public product pages that expose Schema.org Product JSON-LD.
 //! It deliberately does not bypass login, CAPTCHA, bot protection or paywalls.
 
+use crate::product_identity::resolve_product;
 use reqwest::Url;
 use scraper::{Html, Selector};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
-use crate::product_identity::resolve_product;
 use std::{collections::HashSet, time::Duration};
 use tokio::time::sleep;
 
@@ -95,7 +95,9 @@ fn collect_products(v: &Value, out: &mut Vec<Value>) {
 }
 
 fn availability(value: Option<&Value>) -> &'static str {
-    let s = text(value).unwrap_or_default().to_lowercase();
+    let s = text(value)
+                        .unwrap_or_default()
+                        .to_lowercase();
     if s.contains("instock") || s.contains("limitedavailability") {
         "in_stock"
     } else if s.contains("outofstock") || s.contains("soldout") || s.contains("discontinued") {
@@ -192,7 +194,8 @@ pub fn parse_product_page(
         let first_text = |selector: &str| -> Option<String> {
             Selector::parse(selector).ok().and_then(|selector| {
                 document.select(&selector).next().and_then(|node| {
-                    node.value().attr("content")
+                    node.value()
+                        .attr("content")
                         .map(str::trim)
                         .filter(|value| !value.is_empty())
                         .map(str::to_owned)
@@ -226,7 +229,9 @@ pub fn parse_product_page(
             let price_re = regex::Regex::new(
                 r"(?i)([0-9][0-9\s]*(?:[,.][0-9]{2})?)\s*(?:р\.?|руб\.?|byn|br|бел\.?\s*руб\.?)",
             )?;
-            let visible_price = price_re.captures(&page_text).and_then(|capture| capture.get(1))
+            let visible_price = price_re
+                .captures(&page_text)
+                .and_then(|capture| capture.get(1))
                 .map(|value| value.as_str().to_owned());
             let (raw_price, currency) = if let Some(value) = meta_price {
                 if meta_currency == "BYN" {
@@ -263,11 +268,15 @@ pub fn parse_product_page(
                             "unknown"
                         };
                         let product_url = document
-                            .select(&Selector::parse("link[rel='canonical']").expect("valid selector"))
+                            .select(
+                                &Selector::parse("link[rel='canonical']").expect("valid selector"),
+                            )
                             .next()
                             .and_then(|node| node.value().attr("href"))
                             .and_then(|value| base.join(value).ok())
-                            .filter(|url| url.scheme() == "https" && url.host_str() == base.host_str())
+                            .filter(|url| {
+                                url.scheme() == "https" && url.host_str() == base.host_str()
+                            })
                             .unwrap_or_else(|| base.clone());
                         let external_id = product_url
                             .path_segments()
@@ -286,8 +295,12 @@ pub fn parse_product_page(
                             currency: currency.to_owned(),
                             product_url: product_url.to_string(),
                             availability: stock.to_owned(),
-                            image_url: first_text("meta[property='og:image'], meta[name='twitter:image']")
-                                .and_then(|value| external_image_url(Some(&Value::String(value)), &base)),
+                            image_url: first_text(
+                                "meta[property='og:image'], meta[name='twitter:image']",
+                            )
+                            .and_then(|value| {
+                                external_image_url(Some(&Value::String(value)), &base)
+                            }),
                         });
                     }
                 }
@@ -298,13 +311,24 @@ pub fn parse_product_page(
     Ok(result)
 }
 
-fn product_variant_key(product: &Value, title: &str, brand: Option<&str>, model: Option<&str>) -> String {
+fn product_variant_key(
+    product: &Value,
+    title: &str,
+    brand: Option<&str>,
+    model: Option<&str>,
+) -> String {
     let mut parts = Vec::new();
-    if let Some(value) = brand { parts.push(value.to_owned()); }
+    if let Some(value) = brand {
+        parts.push(value.to_owned());
+    }
     parts.push(title.to_owned());
-    if let Some(value) = model { parts.push(value.to_owned()); }
+    if let Some(value) = model {
+        parts.push(value.to_owned());
+    }
     for key in ["color", "size"] {
-        if let Some(value) = text(product.get(key)) { parts.push(value); }
+        if let Some(value) = text(product.get(key)) {
+            parts.push(value);
+        }
     }
     if let Some(properties) = product.get("additionalProperty") {
         let values: Vec<&Value> = match properties {
@@ -316,8 +340,11 @@ fn product_variant_key(product: &Value, title: &str, brand: Option<&str>, model:
             let name = text(property.get("name").or_else(|| property.get("propertyID")))
                 .unwrap_or_default();
             let normalized_name = name.to_lowercase();
-            if ["color", "colour", "storage", "memory", "capacity", "size", "edition", "variant"]
-                .iter().any(|needle| normalized_name.contains(needle))
+            if [
+                "color", "colour", "storage", "memory", "capacity", "size", "edition", "variant",
+            ]
+            .iter()
+            .any(|needle| normalized_name.contains(needle))
             {
                 if let Some(value) = text(property.get("value")) {
                     parts.push(format!("{name} {value}"));
@@ -399,7 +426,8 @@ pub async fn import_configured_pages(
                 &normalized,
                 &item.variant_key,
                 item.gtin.as_deref(),
-            ).await?;
+            )
+            .await?;
             sqlx::query(r#"INSERT INTO offers
                 (product_id,store_id,external_id,price,currency,product_url,availability,image_url,is_active,checked_at,updated_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,NOW(),NOW())
@@ -531,7 +559,8 @@ async fn import_offer(
         &normalized,
         &item.variant_key,
         item.gtin.as_deref(),
-    ).await?;
+    )
+    .await?;
     sqlx::query(
         r#"INSERT INTO offers
            (product_id,store_id,external_id,price,currency,product_url,availability,image_url,is_active,checked_at,updated_at)
@@ -794,7 +823,9 @@ pub async fn refresh_schema_sources(pool: &PgPool) {
                         tracing::info!("Imported {count} offers from {domain}");
                     }
                     Ok(_) => {
-                        let message = "No supported Product/Offer records found in the allowed pages".to_owned();
+                        let message =
+                            "No supported Product/Offer records found in the allowed pages"
+                                .to_owned();
                         let _ = sqlx::query(
                             "UPDATE stores SET last_attempt_at=NOW(),last_imported_count=0,last_error=$2,updated_at=NOW() WHERE id=$1",
                         )
@@ -824,13 +855,18 @@ pub async fn refresh_schema_sources(pool: &PgPool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_product_page, product_variant_key, robots_path_allowed, robots_pattern_matches};
+    use super::{
+        parse_product_page, product_variant_key, robots_path_allowed, robots_pattern_matches,
+    };
     use reqwest::Url;
     use serde_json::Value;
 
     #[test]
     fn normalizes_letters_and_digits_consistently() {
-        assert_eq!(super::normalize_title("iPhone17Pro 256GB"), "iphone 17 pro 256 gb");
+        assert_eq!(
+            super::normalize_title("iPhone17Pro 256GB"),
+            "iphone 17 pro 256 gb"
+        );
     }
 
     #[test]
@@ -905,16 +941,22 @@ mod tests {
 
     #[test]
     fn product_variant_key_includes_color_and_storage_attributes() {
-        let black: Value = serde_json::from_str(r#"{
+        let black: Value = serde_json::from_str(
+            r#"{
             "@type":"Product","name":"Phone Z","model":"Z",
             "additionalProperty":[{"@type":"PropertyValue","name":"Color","value":"Black"},
                                   {"@type":"PropertyValue","name":"Storage","value":"256 GB"}]
-        }"#).unwrap();
-        let silver: Value = serde_json::from_str(r#"{
+        }"#,
+        )
+        .unwrap();
+        let silver: Value = serde_json::from_str(
+            r#"{
             "@type":"Product","name":"Phone Z","model":"Z",
             "additionalProperty":[{"@type":"PropertyValue","name":"Color","value":"Silver"},
                                   {"@type":"PropertyValue","name":"Storage","value":"256 GB"}]
-        }"#).unwrap();
+        }"#,
+        )
+        .unwrap();
         assert_ne!(
             product_variant_key(&black, "Phone Z", Some("Brand"), Some("Z")),
             product_variant_key(&silver, "Phone Z", Some("Brand"), Some("Z"))
