@@ -559,21 +559,33 @@ async fn import_sitemap_pages(
         .build()?;
 
     let robots_rules = load_robots_rules(&client, domain).await?;
+    // Sitemap URLs may point to a sitemap index rather than directly to URL sets.
+    // Walk nested same-host sitemap documents iteratively and only enqueue real product
+    // pages after checking their scheme, host, and robots.txt rules.
+    let mut pending = sitemap_urls.to_vec();
+    let mut visited_sitemaps = HashSet::new();
     let mut pages = Vec::new();
-    for sitemap in sitemap_urls {
-        let parsed = Url::parse(sitemap)?;
+    while let Some(sitemap) = pending.pop() {
+        let parsed = Url::parse(&sitemap)?;
         if parsed.scheme() != "https" || parsed.host_str() != Some(domain) {
             anyhow::bail!("Sitemap URL is outside approved HTTPS host {domain}");
+        }
+        if !visited_sitemaps.insert(parsed.to_string()) {
+            continue;
+        }
+        if visited_sitemaps.len() > 100 {
+            anyhow::bail!("Sitemap index exceeds 100 documents");
         }
         if !robots_path_allowed(&robots_rules, &parsed) {
             anyhow::bail!("robots.txt disallows sitemap URL {sitemap}");
         }
-        let response = client.get(sitemap).send().await?.error_for_status()?;
+        let response = client.get(parsed.as_str()).send().await?.error_for_status()?;
         let body = response.text().await?;
         if body.len() > 50 * 1024 * 1024 {
             anyhow::bail!("Sitemap exceeds 50 MiB limit");
         }
 
+        let is_index = body.contains("<sitemapindex") || body.contains("<sitemapindex ");
         let mut reader = quick_xml::Reader::from_str(&body);
         reader.config_mut().trim_text(true);
         let mut inside_loc = false;
@@ -583,18 +595,27 @@ async fn import_sitemap_pages(
                     inside_loc = true;
                 }
                 Ok(quick_xml::events::Event::Text(event)) if inside_loc => {
-                    let raw = event.unescape()?.to_string();
-                    let candidate = Url::parse(&raw)?;
-                    let path_allowed = path_prefixes.is_empty()
-                        || path_prefixes
-                            .iter()
-                            .any(|prefix| candidate.path().starts_with(prefix));
-                    if candidate.scheme() == "https"
-                        && candidate.host_str() == Some(domain)
-                        && robots_path_allowed(&robots_rules, &candidate)
-                        && path_allowed
+                    let raw = event.unescape()?.trim().to_owned();
+                    let candidate = match Url::parse(&raw) {
+                        Ok(url) => url,
+                        Err(_) => continue,
+                    };
+                    if candidate.scheme() != "https"
+                        || candidate.host_str() != Some(domain)
+                        || !robots_path_allowed(&robots_rules, &candidate)
                     {
-                        pages.push(candidate.to_string());
+                        continue;
+                    }
+                    if is_index || candidate.path().to_ascii_lowercase().ends_with(".xml") {
+                        pending.push(candidate.to_string());
+                    } else {
+                        let path_allowed = path_prefixes.is_empty()
+                            || path_prefixes
+                                .iter()
+                                .any(|prefix| candidate.path().starts_with(prefix));
+                        if path_allowed {
+                            pages.push(candidate.to_string());
+                        }
                     }
                 }
                 Ok(quick_xml::events::Event::End(event)) if event.name().as_ref() == b"loc" => {
