@@ -405,8 +405,6 @@ pub async fn import_configured_pages(
         }
         sleep(Duration::from_millis(1200)).await;
     }
-    sqlx::query("UPDATE stores SET last_attempt_at=NOW(),last_success_at=NOW(),last_imported_count=$2,last_error=NULL,updated_at=NOW() WHERE id=$1")
-        .bind(store_id).bind(imported as i64).execute(pool).await?;
     Ok(imported)
 }
 
@@ -776,11 +774,31 @@ pub async fn refresh_schema_sources(pool: &PgPool) {
                 .await;
 
                 match result {
-                    Ok(count) => tracing::info!("Imported {count} offers from {domain}"),
+                    Ok(count) if count > 0 => {
+                        let _ = sqlx::query(
+                            "UPDATE stores SET last_attempt_at=NOW(),last_success_at=NOW(),last_imported_count=$2,last_error=NULL,updated_at=NOW() WHERE id=$1",
+                        )
+                        .bind(id)
+                        .bind(count as i64)
+                        .execute(pool)
+                        .await;
+                        tracing::info!("Imported {count} offers from {domain}");
+                    }
+                    Ok(_) => {
+                        let message = "No supported Product/Offer records found in the allowed pages".to_owned();
+                        let _ = sqlx::query(
+                            "UPDATE stores SET last_attempt_at=NOW(),last_imported_count=0,last_error=$2,updated_at=NOW() WHERE id=$1",
+                        )
+                        .bind(id)
+                        .bind(&message)
+                        .execute(pool)
+                        .await;
+                        tracing::warn!("No supported product offers found for {domain}");
+                    }
                     Err(error) => {
                         let message = format!("{error:#}");
                         let _ = sqlx::query(
-                            "UPDATE stores SET last_attempt_at=NOW(),last_error=$2 WHERE id=$1",
+                            "UPDATE stores SET last_attempt_at=NOW(),last_error=$2,updated_at=NOW() WHERE id=$1",
                         )
                         .bind(id)
                         .bind(&message)
