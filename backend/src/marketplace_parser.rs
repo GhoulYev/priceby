@@ -6,6 +6,7 @@ use scraper::{Html, Selector};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
+use crate::product_identity::resolve_product;
 use std::{collections::HashSet, time::Duration};
 use tokio::time::sleep;
 
@@ -15,6 +16,7 @@ pub struct ParsedMarketplaceOffer {
     pub title: String,
     pub brand: Option<String>,
     pub model: Option<String>,
+    pub variant_key: String,
     pub gtin: Option<String>,
     pub price: f64,
     pub currency: String,
@@ -138,6 +140,7 @@ pub fn parse_product_page(
         };
         let brand = text(product.get("brand"));
         let model = text(product.get("model").or_else(|| product.get("mpn")));
+        let variant_key = product_variant_key(&product, &title, brand.as_deref(), model.as_deref());
         let image_url = external_image_url(product.get("image"), &base);
         let gtin = ["gtin", "gtin13", "gtin14", "gtin12", "gtin8", "barcode"]
             .iter()
@@ -175,6 +178,7 @@ pub fn parse_product_page(
                 title: title.clone(),
                 brand: brand.clone(),
                 model: model.clone(),
+                variant_key: variant_key.clone(),
                 gtin: gtin.clone(),
                 price,
                 currency,
@@ -232,6 +236,7 @@ pub fn parse_product_page(
                             .to_owned();
                         result.push(ParsedMarketplaceOffer {
                             external_id,
+                            variant_key: normalize_title(&title),
                             title,
                             brand: None,
                             model: None,
@@ -261,6 +266,35 @@ pub fn parse_product_page(
     }
 
     Ok(result)
+}
+
+fn product_variant_key(product: &Value, title: &str, brand: Option<&str>, model: Option<&str>) -> String {
+    let mut parts = vec![title.to_owned()];
+    if let Some(value) = brand { parts.push(value.to_owned()); }
+    if let Some(value) = model { parts.push(value.to_owned()); }
+    for key in ["color", "size"] {
+        if let Some(value) = text(product.get(key)) { parts.push(value); }
+    }
+    if let Some(properties) = product.get("additionalProperty") {
+        let values: Vec<&Value> = match properties {
+            Value::Array(items) => items.iter().collect(),
+            Value::Object(_) => vec![properties],
+            _ => Vec::new(),
+        };
+        for property in values {
+            let name = text(property.get("name").or_else(|| property.get("propertyID")))
+                .unwrap_or_default();
+            let normalized_name = name.to_lowercase();
+            if ["color", "colour", "storage", "memory", "capacity", "size", "edition", "variant"]
+                .iter().any(|needle| normalized_name.contains(needle))
+            {
+                if let Some(value) = text(property.get("value")) {
+                    parts.push(format!("{name} {value}"));
+                }
+            }
+        }
+    }
+    normalize_title(&parts.join(" "))
 }
 
 fn normalize_title(input: &str) -> String {
@@ -318,33 +352,15 @@ pub async fn import_configured_pages(
                 continue;
             }
             let mut tx = pool.begin().await?;
-            let product_id: uuid::Uuid = if let Some(gtin) = item
-                .gtin
-                .as_deref()
-                .filter(|v| v.chars().all(|c| c.is_ascii_digit()) && (8..=14).contains(&v.len()))
-            {
-                if let Some(id) = sqlx::query_scalar("SELECT id FROM products WHERE gtin = $1")
-                    .bind(gtin)
-                    .fetch_optional(&mut *tx)
-                    .await?
-                {
-                    id
-                } else {
-                    sqlx::query_scalar(r#"INSERT INTO products (title, brand, model, normalized_title, gtin)
-                        VALUES ($1,$2,$3,$4,$5) ON CONFLICT (normalized_title) DO UPDATE SET
-                        brand=COALESCE(products.brand,EXCLUDED.brand), model=COALESCE(products.model,EXCLUDED.model),
-                        gtin=COALESCE(products.gtin,EXCLUDED.gtin), updated_at=NOW() RETURNING id"#)
-                        .bind(&item.title).bind(&item.brand).bind(&item.model).bind(&normalized).bind(gtin)
-                        .fetch_one(&mut *tx).await?
-                }
-            } else {
-                sqlx::query_scalar(r#"INSERT INTO products (title, brand, model, normalized_title)
-                    VALUES ($1,$2,$3,$4) ON CONFLICT (normalized_title) DO UPDATE SET
-                    brand=COALESCE(products.brand,EXCLUDED.brand), model=COALESCE(products.model,EXCLUDED.model),
-                    updated_at=NOW() RETURNING id"#)
-                    .bind(&item.title).bind(&item.brand).bind(&item.model).bind(&normalized)
-                    .fetch_one(&mut *tx).await?
-            };
+            let product_id = resolve_product(
+                &mut *tx,
+                &item.title,
+                item.brand.as_deref(),
+                item.model.as_deref(),
+                &normalized,
+                &item.variant_key,
+                item.gtin.as_deref(),
+            ).await?;
             sqlx::query(r#"INSERT INTO offers
                 (product_id,store_id,external_id,price,currency,product_url,availability,image_url,is_active,checked_at,updated_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,NOW(),NOW())
@@ -354,7 +370,7 @@ pub async fn import_configured_pages(
                 is_active=TRUE,checked_at=NOW(),updated_at=NOW()"#)
                 .bind(product_id).bind(store_id).bind(&item.external_id).bind(item.price).bind(&item.currency)
                 .bind(&item.product_url).bind(&item.availability).bind(&item.image_url).execute(&mut *tx).await?;
-            tx.commit().await?;
+
             imported += 1;
         }
         sleep(Duration::from_millis(1200)).await;
@@ -470,60 +486,26 @@ async fn import_offer(
     }
 
     let mut tx = pool.begin().await?;
-    let product_id: uuid::Uuid = if let Some(gtin) = item.gtin.as_deref().filter(|value| {
-        value.chars().all(|c| c.is_ascii_digit()) && (8..=14).contains(&value.len())
-    }) {
-        if let Some(id) = sqlx::query_scalar("SELECT id FROM products WHERE gtin = $1")
-            .bind(gtin)
-            .fetch_optional(&mut *tx)
-            .await?
-        {
-            id
-        } else {
-            sqlx::query_scalar(
-                r#"INSERT INTO products (title, brand, model, normalized_title, gtin)
-                   VALUES ($1,$2,$3,$4,$5)
-                   ON CONFLICT (normalized_title) DO UPDATE SET
-                   brand=COALESCE(products.brand,EXCLUDED.brand),
-                   model=COALESCE(products.model,EXCLUDED.model),
-                   gtin=COALESCE(products.gtin,EXCLUDED.gtin),
-                   updated_at=NOW() RETURNING id"#,
-            )
-            .bind(&item.title)
-            .bind(&item.brand)
-            .bind(&item.model)
-            .bind(&normalized)
-            .bind(gtin)
-            .fetch_one(&mut *tx)
-            .await?
-        }
-    } else {
-        sqlx::query_scalar(
-            r#"INSERT INTO products (title, brand, model, normalized_title)
-               VALUES ($1,$2,$3,$4)
-               ON CONFLICT (normalized_title) DO UPDATE SET
-               brand=COALESCE(products.brand,EXCLUDED.brand),
-               model=COALESCE(products.model,EXCLUDED.model),
-               updated_at=NOW() RETURNING id"#,
-        )
-        .bind(&item.title)
-        .bind(&item.brand)
-        .bind(&item.model)
-        .bind(&normalized)
-        .fetch_one(&mut *tx)
-        .await?
-    };
-
+    let product_id = resolve_product(
+        &mut *tx,
+        &item.title,
+        item.brand.as_deref(),
+        item.model.as_deref(),
+        &normalized,
+        &item.variant_key,
+        item.gtin.as_deref(),
+    ).await?;
     sqlx::query(
         r#"INSERT INTO offers
-           (product_id,store_id,external_id,price,currency,product_url,availability,is_active,checked_at,updated_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,TRUE,NOW(),NOW())
+           (product_id,store_id,external_id,price,currency,product_url,availability,image_url,is_active,checked_at,updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,NOW(),NOW())
            ON CONFLICT (store_id,external_id) DO UPDATE SET
            product_id=EXCLUDED.product_id,
            price=EXCLUDED.price,
            currency=EXCLUDED.currency,
            product_url=EXCLUDED.product_url,
            availability=EXCLUDED.availability,
+           image_url=COALESCE(EXCLUDED.image_url,offers.image_url),
            is_active=TRUE,
            checked_at=NOW(),
            updated_at=NOW()"#,
@@ -535,9 +517,10 @@ async fn import_offer(
     .bind(&item.currency)
     .bind(&item.product_url)
     .bind(&item.availability)
+    .bind(&item.image_url)
     .execute(&mut *tx)
     .await?;
-    tx.commit().await?;
+
     Ok(())
 }
 
