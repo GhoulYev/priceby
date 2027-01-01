@@ -873,6 +873,40 @@ mod tests {
     }
 
     #[test]
+    fn parses_price_and_stock_from_product_meta_tags() {
+        let html = r#"<html><head>
+          <meta property="og:title" content="Phone Z 256GB Black">
+          <meta property="product:price:amount" content="2499.90">
+          <meta property="product:price:currency" content="BYN">
+          <meta property="product:availability" content="https://schema.org/InStock">
+        </head><body></body></html>"#;
+        let offers = parse_product_page(html, "https://rtk.by/catalog/phone-z").unwrap();
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].title, "Phone Z 256GB Black");
+        assert_eq!(offers[0].price, 2499.90);
+        assert_eq!(offers[0].currency, "BYN");
+        assert_eq!(offers[0].availability, "in_stock");
+    }
+
+    #[test]
+    fn product_variant_key_includes_color_and_storage_attributes() {
+        let black: Value = serde_json::from_str(r#"{
+            "@type":"Product","name":"Phone Z","model":"Z",
+            "additionalProperty":[{"@type":"PropertyValue","name":"Color","value":"Black"},
+                                  {"@type":"PropertyValue","name":"Storage","value":"256 GB"}]
+        }"#).unwrap();
+        let silver: Value = serde_json::from_str(r#"{
+            "@type":"Product","name":"Phone Z","model":"Z",
+            "additionalProperty":[{"@type":"PropertyValue","name":"Color","value":"Silver"},
+                                  {"@type":"PropertyValue","name":"Storage","value":"256 GB"}]
+        }"#).unwrap();
+        assert_ne!(
+            product_variant_key(&black, "Phone Z", Some("Brand"), Some("Z")),
+            product_variant_key(&silver, "Phone Z", Some("Brand"), Some("Z"))
+        );
+    }
+
+    #[test]
     fn robots_globs_match_product_paths() {
         assert!(robots_pattern_matches("/search", "/search?q=phone"));
         assert!(!robots_pattern_matches("/search", "/product/phone"));
