@@ -47,18 +47,18 @@ The frontend includes draft information pages at `/about`, `/terms`, `/privacy` 
 | Wildberries.by | Seller API / partner feed | Candidate only; seller API access is limited to the seller account's permissions |
 | Ozon.by | Seller API / partner feed | Candidate only; requires seller credentials and does not provide an unrestricted competitor catalogue |
 | Onliner.by | B2B API | Candidate only; partner access/contract may be required |
-| 21vek.by | Public product-card sitemap + Schema.org pages | Enabled; rotating product-card sitemap shards configured |
-| Deal.by | Approved product pages / YML | Parser support exists; an authorized source is still required |
+| 21vek.by | Public product-card sitemap index + nested sitemap shards | Enabled; follows the published sitemap index with bounded same-host traversal; 25 pages/cycle |
+| Deal.by | Approved product pages / YML | Candidate only; its currently published sitemap exposes landing pages rather than product-card URLs; an approved feed or product source is required |
 | 7745.by | Public product sitemap + Schema.org pages | Enabled; three product sitemap shards configured |
-| Shop.by | Approved product pages / YML | Seller onboarding and commercial terms required |
+| Shop.by | Approved product pages / YML | Candidate only; sitemap accessibility, robots.txt permissions and product-page data must be verified before activation |
 | e2.by | Public catalogue sitemap + Schema.org pages | Enabled; sitemap contains product detail URLs and is crawled incrementally |
 | TUF.by | Dedicated product sitemap + Schema.org pages | Enabled; published product sitemap configured |
-| RTK.by | Bitrix product sitemaps + Schema.org pages | Enabled; product sitemap shards configured |
+| RTK.by | Bitrix product sitemaps + Schema.org pages | Enabled; product sitemap shards configured; last runtime test found no supported Product/Offer records in the sampled pages |
 | Cyber Market | Public product sitemap + product pages | Pilot connector enabled; 150 pages per 30-minute cycle, robots.txt enforced. |
 | iCenter | Public product sitemap + individual Apple product pages | Pilot connector enabled; direct iPhone 14 product URLs plus filtered sitemap import. robots.txt allows these product paths; terms still need confirmation. |
 | E-mall.by | Partner feed / API | Candidate only; an agreed format is required |
 
-PriceBY now enables sitemap-based imports for Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by and RTK.by. Each connector uses published sitemap URLs, same-host HTTPS product pages, robots.txt checks, a 1.2-second minimum delay between product requests, and stops on HTTP 401/403/429/451 and server errors. Catalogue coverage is incremental: the worker processes a bounded number of pages per cycle, and only pages exposing supported Product/Offer data become searchable offers. A source being enabled does not guarantee every product page contains machine-readable prices or images. Onliner, Wildberries, Ozon and Shop.by remain separate integrations because their public catalogue paths are not currently suitable for this generic sitemap parser. The crawler does not use login, CAPTCHA, proxy rotation, anti-bot bypass, or private APIs.
+PriceBY enables sitemap-based imports for Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by and RTK.by. The 21vek connector follows its published sitemap index and bounded child sitemaps. All sitemap connectors enforce same-host HTTPS, robots.txt rules, a 1.2-second minimum delay between product-page requests, and stop on HTTP 401/403/429/451 and server errors. Catalogue coverage is incremental: the worker processes a bounded number of pages per cycle, and only pages exposing supported Product/Offer data become searchable offers. Per-cycle page budgets are source-specific: Cyber Market 150, iCenter 100, and 25 for each of the other five sources. A source being enabled does not guarantee every product page contains machine-readable prices or images. Onliner, Wildberries, Ozon and E-mall remain partner/API integrations; Deal.by and Shop.by remain candidates until their product URLs, robots.txt rules and permitted data access are verified. The crawler does not use login, CAPTCHA, proxy rotation, anti-bot bypass, or private APIs.
 
 ## Run locally with Docker Compose
 
