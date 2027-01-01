@@ -47,7 +47,7 @@ The frontend includes draft information pages at `/about`, `/terms`, `/privacy` 
 | Wildberries.by | Seller API / partner feed | Candidate only; seller API access is limited to the seller account's permissions |
 | Ozon.by | Seller API / partner feed | Candidate only; requires seller credentials and does not provide an unrestricted competitor catalogue |
 | Onliner.by | B2B API | Candidate only; partner access/contract may be required |
-| 21vek.by | Public product-card sitemap index + nested sitemap shards | Enabled; follows the published sitemap index with bounded same-host traversal; 25 pages/cycle |
+| 21vek.by | Public product-card sitemap index + nested sitemap shards | Enabled; follows the published sitemap index with bounded same-host traversal; 50 pages/cycle |
 | Deal.by | Approved product pages / YML | Candidate only; its currently published sitemap exposes landing pages rather than product-card URLs; an approved feed or product source is required |
 | 7745.by | Public product sitemap + Schema.org pages | Enabled; three product sitemap shards configured |
 | Shop.by | Approved product pages / YML | Candidate only; sitemap accessibility, robots.txt permissions and product-page data must be verified before activation |
@@ -58,7 +58,7 @@ The frontend includes draft information pages at `/about`, `/terms`, `/privacy` 
 | iCenter | Public product sitemap + individual Apple product pages | Pilot connector enabled; direct iPhone 14 product URLs plus filtered sitemap import. robots.txt allows these product paths; terms still need confirmation. |
 | E-mall.by | Partner feed / API | Candidate only; an agreed format is required |
 
-PriceBY enables sitemap-based imports for Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by and RTK.by. The 21vek connector follows its published sitemap index and bounded child sitemaps. All sitemap connectors enforce same-host HTTPS, robots.txt rules, a 1.2-second minimum delay between product-page requests, and stop on HTTP 401/403/429/451 and server errors. Catalogue coverage is incremental: the worker processes a bounded number of pages per cycle, and only pages exposing supported Product/Offer data become searchable offers. Per-cycle page budgets are source-specific: Cyber Market 150, iCenter 100, and 25 for each of the other five sources. A source being enabled does not guarantee every product page contains machine-readable prices or images. Onliner, Wildberries, Ozon and E-mall remain partner/API integrations; Deal.by and Shop.by remain candidates until their product URLs, robots.txt rules and permitted data access are verified. The crawler does not use login, CAPTCHA, proxy rotation, anti-bot bypass, or private APIs.
+PriceBY enables sitemap-based imports for Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by and RTK.by. The 21vek connector follows its published sitemap index and bounded child sitemaps. All sitemap connectors enforce same-host HTTPS, robots.txt rules, a 1.2-second minimum delay between product-page requests, and stop on HTTP 401/403/429/451 and server errors. Catalogue coverage is incremental: the worker processes a bounded number of pages per cycle, and only pages exposing supported Product/Offer data become searchable offers. Per-cycle page budgets are source-specific: Cyber Market 150, iCenter 100, 21vek 50, and 25 for each of the other four sitemap sources. A source being enabled does not guarantee every product page contains machine-readable prices or images. Onliner, Wildberries, Ozon and E-mall remain partner/API integrations; Deal.by and Shop.by remain candidates until their product URLs, robots.txt rules and permitted data access are verified. The crawler does not use login, CAPTCHA, proxy rotation, anti-bot bypass, or private APIs.
 
 ## Run locally with Docker Compose
 
@@ -92,7 +92,7 @@ The API applies SQL migrations during startup. PostgreSQL is bound to localhost 
 
 The initial enabled source set includes Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by and RTK.by. Search coverage grows as the background worker traverses their product sitemaps; it is not a complete catalogue of every Belarusian shop.
 
-The first source sweep starts about 10 seconds after API startup. The newly enabled sitemap connectors each process up to 25 product pages per cycle with a 1.2-second minimum delay, so the first catalogue population is gradual. Check `/api/v1/sources` and `docker compose logs -f api` to see import progress and errors.
+The first source sweep starts about 10 seconds after API startup. The sitemap connectors process up to their configured per-cycle budgets (21vek: 50; the other new connectors: 25) with a 1.2-second minimum delay, so the first catalogue population is gradual. Check `/api/v1/sources` and `docker compose logs -f api` to see import progress and errors.
 
 ## Configure a public Schema.org sitemap source
 
@@ -114,7 +114,7 @@ The first source sweep starts about 10 seconds after API startup. The newly enab
    WHERE domain = 'shop.example.by' AND source_kind = 'schema_product';
    ```
 
-The explicit-URL parser processes at most 500 product pages per store per cycle. The sitemap importer processes at most 200 pages per cycle (25 for the newly enabled connectors), rotates through discovered URLs, limits HTML responses to 5 MiB, requires same-host HTTPS and obeys robots.txt. It does not guess product URLs.
+The explicit-URL parser processes at most 500 product pages per store per cycle. The sitemap importer processes at most 200 pages per cycle (50 for 21vek and 25 for the other newly enabled connectors), rotates through discovered URLs, limits HTML responses to 5 MiB, requires same-host HTTPS and obeys robots.txt. It does not guess product URLs.
 
 ## Configure an authorized YML feed
 
