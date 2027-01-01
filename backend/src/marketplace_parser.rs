@@ -370,7 +370,7 @@ pub async fn import_configured_pages(
                 is_active=TRUE,checked_at=NOW(),updated_at=NOW()"#)
                 .bind(product_id).bind(store_id).bind(&item.external_id).bind(item.price).bind(&item.currency)
                 .bind(&item.product_url).bind(&item.availability).bind(&item.image_url).execute(&mut *tx).await?;
-
+            tx.commit().await?;
             imported += 1;
         }
         sleep(Duration::from_millis(1200)).await;
@@ -520,6 +520,7 @@ async fn import_offer(
     .bind(&item.image_url)
     .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     Ok(())
 }
