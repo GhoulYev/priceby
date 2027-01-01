@@ -1,7 +1,7 @@
+use crate::product_identity::resolve_product;
 use chrono::Utc;
 use quick_xml::{events::Event, Reader};
 use sqlx::PgPool;
-use crate::product_identity::resolve_product;
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
@@ -157,12 +157,11 @@ pub async fn import_store_feed(
     if offers.is_empty() {
         anyhow::bail!("Feed contains no valid offers; refusing to deactivate existing offers");
     }
-    let existing_active_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM offers WHERE store_id=$1 AND is_active=TRUE",
-    )
-    .bind(store_id)
-    .fetch_one(pool)
-    .await?;
+    let existing_active_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM offers WHERE store_id=$1 AND is_active=TRUE")
+            .bind(store_id)
+            .fetch_one(pool)
+            .await?;
     let mut tx = pool.begin().await?;
     let mut imported = 0usize;
 
@@ -213,7 +212,8 @@ pub async fn import_store_feed(
             &normalized,
             &normalized,
             gtin,
-        ).await?;
+        )
+        .await?;
 
         let availability = match item.available {
             Some(true) => "in_stock",
