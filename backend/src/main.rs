@@ -157,7 +157,8 @@ fn parse_cors_origins(configured: &str) -> anyhow::Result<Vec<axum::http::Header
             anyhow::bail!("CORS entries must be bare http(s) origins: {raw_origin}");
         }
 
-        let origin = axum::http::HeaderValue::from_str(raw_origin)
+        let serialized_origin = parsed.origin().ascii_serialization();
+        let origin = axum::http::HeaderValue::from_str(&serialized_origin)
             .map_err(|_| anyhow::anyhow!("Invalid CORS origin header: {raw_origin}"))?;
         origins.push(origin);
     }
