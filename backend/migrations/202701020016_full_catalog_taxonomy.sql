@@ -123,3 +123,23 @@ WHERE is_active = TRUE
   AND requires_partner_access = FALSE
   AND source_kind = 'schema_product'
   AND adapter_config ? 'sitemap_urls';
+
+
+-- 5element.by publishes a public sitemap index. Product pages are still imported
+-- only when robots.txt permits them and Schema.org exposes a supported offer.
+INSERT INTO stores (
+    name, domain, source_kind, is_active, requires_partner_access,
+    crawl_interval_seconds, adapter_config
+)
+VALUES (
+    '5 элемент', '5element.by', 'schema_product', TRUE, FALSE, 1800,
+    '{"mode":"public_product_sitemap","sitemap_urls":["https://5element.by/sitemap_index.xml"],"page_budget":200}'::jsonb
+)
+ON CONFLICT (domain) DO UPDATE SET
+    name = EXCLUDED.name,
+    source_kind = EXCLUDED.source_kind,
+    is_active = TRUE,
+    requires_partner_access = FALSE,
+    crawl_interval_seconds = EXCLUDED.crawl_interval_seconds,
+    adapter_config = EXCLUDED.adapter_config,
+    updated_at = NOW();
