@@ -72,7 +72,7 @@ CREATE OR REPLACE FUNCTION priceby_category_from_query(search_query TEXT)
 RETURNS TEXT
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE AS $$
     SELECT CASE
-      WHEN lower(search_query) ~ '(видеокарт|видеокарта|gpu|graphics[[:space:]]+card|графическ[а-я]*[[:space:]]+карт|geforce|radeon|rtx|gtx)' THEN 'graphics_cards'
+      WHEN lower(search_query) ~ '(видеокарт|gpu|graphics[[:space:]]+card|графическ[а-я]*[[:space:]]+карт)' THEN 'graphics_cards'
       WHEN lower(search_query) ~ '(оперативн|оперативка|оперативной памяти|ram|ddr[345]|dimm|sodimm)' THEN 'memory'
       WHEN lower(search_query) ~ '(процессор|cpu|ryzen|intel core|core i[3579])' THEN 'processors'
       WHEN lower(search_query) ~ '(материнск|motherboard|mainboard)' THEN 'motherboards'
