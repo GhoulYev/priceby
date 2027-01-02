@@ -639,7 +639,9 @@ async fn import_sitemap_pages(
             continue;
         }
         if processed_sitemaps.len() >= MAX_SITEMAP_DOCUMENTS {
-            anyhow::bail!("Sitemap index exceeded the {MAX_SITEMAP_DOCUMENTS}-document safety limit");
+            anyhow::bail!(
+                "Sitemap index exceeded the {MAX_SITEMAP_DOCUMENTS}-document safety limit"
+            );
         }
         let parsed = Url::parse(&sitemap)?;
         if parsed.scheme() != "https" || parsed.host_str() != Some(domain) {
