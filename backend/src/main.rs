@@ -44,29 +44,44 @@ impl RateLimiter {
     const MAX_TRACKED_IPS: usize = 10_000;
 
     fn new() -> Self {
-        Self { requests: Arc::new(Mutex::new(HashMap::new())) }
+        Self {
+            requests: Arc::new(Mutex::new(HashMap::new())),
+        }
     }
 
     async fn allow(&self, ip: IpAddr) -> bool {
         let now = Instant::now();
         let mut requests = self.requests.lock().await;
+
         if let Some(history) = requests.get_mut(&ip) {
-            while history.front().is_some_and(|t| now.duration_since(*t) >= Self::WINDOW) {
+            while history
+                .front()
+                .is_some_and(|timestamp| now.duration_since(*timestamp) >= Self::WINDOW)
+            {
                 history.pop_front();
             }
-            if history.len() >= Self::MAX_REQUESTS { return false; }
+            if history.len() >= Self::MAX_REQUESTS {
+                return false;
+            }
             history.push_back(now);
             return true;
         }
+
         if requests.len() >= Self::MAX_TRACKED_IPS {
             requests.retain(|_, history| {
-                while history.front().is_some_and(|t| now.duration_since(*t) >= Self::WINDOW) {
+                while history
+                    .front()
+                    .is_some_and(|timestamp| now.duration_since(*timestamp) >= Self::WINDOW)
+                {
                     history.pop_front();
                 }
                 !history.is_empty()
             });
-            if requests.len() >= Self::MAX_TRACKED_IPS { return false; }
+            if requests.len() >= Self::MAX_TRACKED_IPS {
+                return false;
+            }
         }
+
         requests.insert(ip, VecDeque::from([now]));
         true
     }
@@ -80,10 +95,18 @@ async fn rate_limit(
     if request.uri().path().starts_with("/health") {
         return next.run(request).await;
     }
-    let Some(ConnectInfo(address)) = request.extensions().get::<ConnectInfo<SocketAddr>>().copied() else {
-        tracing::error!("Rate limiter requires socket ConnectInfo; refusing request without peer IP");
+
+    let Some(ConnectInfo(address)) = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .copied()
+    else {
+        tracing::error!(
+            "Rate limiter requires socket ConnectInfo; refusing request without peer IP"
+        );
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
+
     if limiter.allow(address.ip()).await {
         next.run(request).await
     } else {
@@ -93,7 +116,8 @@ async fn rate_limit(
             Json(ErrorResponse {
                 error: "Слишком много запросов. Повторите попытку позже.".to_owned(),
             }),
-        ).into_response()
+        )
+            .into_response()
     }
 }
 
@@ -794,7 +818,11 @@ async fn main() -> anyhow::Result<()> {
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("PriceBY API listening on {addr}");
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
