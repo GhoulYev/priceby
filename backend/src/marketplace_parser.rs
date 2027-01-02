@@ -3,6 +3,7 @@
 
 use crate::product_identity::resolve_product;
 use flate2::read::GzDecoder;
+use futures_util::StreamExt;
 use reqwest::Url;
 use scraper::{Html, Selector};
 use serde::Serialize;
@@ -375,6 +376,29 @@ fn normalize_title(input: &str) -> String {
     normalized.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+async fn read_limited_body(
+    response: reqwest::Response,
+    limit: usize,
+) -> anyhow::Result<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        anyhow::bail!("HTTP response exceeds {limit} byte limit");
+    }
+
+    let mut stream = response.bytes_stream();
+    let mut body = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        if body.len().saturating_add(chunk.len()) > limit {
+            anyhow::bail!("HTTP response exceeds {limit} byte limit");
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 /// Fetch and import an explicitly configured list of product URLs for an approved source.
 /// URLs are restricted to the store's own HTTPS host; redirects are disabled.
 pub async fn import_configured_pages(
@@ -403,10 +427,7 @@ pub async fn import_configured_pages(
             continue;
         }
         let response = client.get(page).send().await?.error_for_status()?;
-        let html = response.text().await?;
-        if html.len() > 5 * 1024 * 1024 {
-            anyhow::bail!("Product page exceeds 5 MiB limit");
-        }
+        let html = String::from_utf8(read_limited_body(response, 5 * 1024 * 1024).await?)?;
         let offers = parse_product_page(&html, page)?;
         for item in offers {
             let normalized = normalize_title(&format!(
@@ -477,10 +498,7 @@ async fn load_robots_rules(
 ) -> anyhow::Result<Vec<(bool, String)>> {
     let robots_url = format!("https://{domain}/robots.txt");
     let response = client.get(&robots_url).send().await?.error_for_status()?;
-    let body = response.text().await?;
-    if body.len() > 1024 * 1024 {
-        anyhow::bail!("robots.txt exceeds 1 MiB");
-    }
+    let body = String::from_utf8(read_limited_body(response, 1024 * 1024).await?)?;
 
     let mut in_matching_group = false;
     let mut group_has_rules = false;
@@ -630,11 +648,8 @@ async fn import_sitemap_pages(
             anyhow::bail!("robots.txt disallows sitemap URL {sitemap}");
         }
         let response = client.get(&sitemap).send().await?.error_for_status()?;
-        let compressed = response.bytes().await?;
         const SITEMAP_LIMIT: usize = 50 * 1024 * 1024;
-        if compressed.len() > SITEMAP_LIMIT {
-            anyhow::bail!("Sitemap exceeds 50 MiB compressed limit");
-        }
+        let compressed = read_limited_body(response, SITEMAP_LIMIT).await?;
         let body_bytes = if compressed.starts_with(&[0x1f, 0x8b]) {
             let decoder = GzDecoder::new(compressed.as_ref());
             let mut decoded = Vec::new();
@@ -746,10 +761,13 @@ async fn import_sitemap_pages(
                 continue;
             }
         };
-        let html = response.text().await?;
-        if html.len() > 5 * 1024 * 1024 {
-            continue;
-        }
+        let html = match read_limited_body(response, 5 * 1024 * 1024).await {
+            Ok(bytes) => String::from_utf8(bytes)?,
+            Err(error) => {
+                tracing::warn!("Skipping oversized or unreadable product page {page}: {error}");
+                continue;
+            }
+        };
         for item in parse_product_page(&html, page)? {
             import_offer(pool, store_id, &item).await?;
             imported += 1;
