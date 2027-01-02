@@ -137,6 +137,28 @@ async fn health() -> Json<Health> {
     Json(Health { status: "ok" })
 }
 
+async fn readiness(
+    State(state): State<AppState>,
+) -> Result<Json<Health>, (StatusCode, Json<ErrorResponse>)> {
+    match sqlx::query_scalar::<_, i32>("SELECT 1")
+        .fetch_one(&state.db)
+        .await
+    {
+        Ok(1) => Ok(Json(Health { status: "ok" })),
+        Ok(_) => Err(api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Database readiness check failed",
+        )),
+        Err(error) => {
+            tracing::warn!("Database readiness check failed: {error}");
+            Err(api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Database is unavailable",
+            ))
+        }
+    }
+}
+
 async fn search(
     State(state): State<AppState>,
     Query(params): Query<SearchParams>,
@@ -632,6 +654,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let app = Router::new()
         .route("/health", get(health))
+        .route("/health/ready", get(readiness))
         .route("/api/v1/search", get(search))
         .route("/api/v1/search/offers", get(search_offers))
         .route("/api/v1/rates/usd", get(usd_rate))
