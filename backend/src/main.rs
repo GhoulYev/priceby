@@ -1,14 +1,22 @@
 use axum::{
-    extract::{Path, Query, State},
-    http::StatusCode,
+    extract::{ConnectInfo, Path, Query, State},
+    http::{Request, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::get,
     Json, Router,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{postgres::PgPoolOptions, PgPool};
-use std::{env, net::SocketAddr, sync::Arc};
-use tokio::sync::RwLock;
+use std::{
+    collections::{HashMap, VecDeque},
+    env,
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::sync::{Mutex, RwLock};
 use tower_http::{
     cors::{AllowOrigin, CorsLayer},
     trace::TraceLayer,
@@ -23,6 +31,94 @@ struct AppState {
     db: PgPool,
     http: reqwest::Client,
     rate_cache: Arc<RwLock<Option<CachedUsdRate>>>,
+}
+
+#[derive(Clone)]
+struct RateLimiter {
+    requests: Arc<Mutex<HashMap<IpAddr, VecDeque<Instant>>>>,
+}
+
+impl RateLimiter {
+    const WINDOW: Duration = Duration::from_secs(60);
+    const MAX_REQUESTS: usize = 120;
+    const MAX_TRACKED_IPS: usize = 10_000;
+
+    fn new() -> Self {
+        Self {
+            requests: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    async fn allow(&self, ip: IpAddr) -> bool {
+        let now = Instant::now();
+        let mut requests = self.requests.lock().await;
+
+        if let Some(history) = requests.get_mut(&ip) {
+            while history
+                .front()
+                .is_some_and(|timestamp| now.duration_since(*timestamp) >= Self::WINDOW)
+            {
+                history.pop_front();
+            }
+            if history.len() >= Self::MAX_REQUESTS {
+                return false;
+            }
+            history.push_back(now);
+            return true;
+        }
+
+        if requests.len() >= Self::MAX_TRACKED_IPS {
+            requests.retain(|_, history| {
+                while history
+                    .front()
+                    .is_some_and(|timestamp| now.duration_since(*timestamp) >= Self::WINDOW)
+                {
+                    history.pop_front();
+                }
+                !history.is_empty()
+            });
+            if requests.len() >= Self::MAX_TRACKED_IPS {
+                return false;
+            }
+        }
+
+        requests.insert(ip, VecDeque::from([now]));
+        true
+    }
+}
+
+async fn rate_limit(
+    State(limiter): State<RateLimiter>,
+    request: Request<axum::body::Body>,
+    next: Next,
+) -> Response {
+    if request.uri().path().starts_with("/health") {
+        return next.run(request).await;
+    }
+
+    let Some(ConnectInfo(address)) = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .copied()
+    else {
+        tracing::error!(
+            "Rate limiter requires socket ConnectInfo; refusing request without peer IP"
+        );
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    if limiter.allow(address.ip()).await {
+        next.run(request).await
+    } else {
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            [("retry-after", "60")],
+            Json(ErrorResponse {
+                error: "Слишком много запросов. Повторите попытку позже.".to_owned(),
+            }),
+        )
+            .into_response()
+    }
 }
 
 #[derive(Clone)]
@@ -703,6 +799,7 @@ async fn main() -> anyhow::Result<()> {
         rate_cache: Arc::new(RwLock::new(None)),
     };
     let cors = cors_layer_from_env()?;
+    let rate_limiter = RateLimiter::new();
     let app = Router::new()
         .route("/health", get(health))
         .route("/health/ready", get(readiness))
@@ -712,6 +809,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/sources", get(sources))
         .route("/api/v1/products/{id}/offers", get(product_offers))
         .with_state(state)
+        .layer(middleware::from_fn_with_state(rate_limiter, rate_limit))
         .layer(cors)
         .layer(TraceLayer::new_for_http());
 
@@ -720,13 +818,38 @@ async fn main() -> anyhow::Result<()> {
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("PriceBY API listening on {addr}");
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{normalize_search_query, parse_cors_origins};
+
+    #[tokio::test]
+    async fn rate_limiter_enforces_per_ip_window() {
+        let limiter = super::RateLimiter::new();
+        let ip = "192.0.2.10".parse().unwrap();
+        for _ in 0..super::RateLimiter::MAX_REQUESTS {
+            assert!(limiter.allow(ip).await);
+        }
+        assert!(!limiter.allow(ip).await);
+    }
+
+    #[tokio::test]
+    async fn rate_limiter_tracks_clients_independently() {
+        let limiter = super::RateLimiter::new();
+        let first = "192.0.2.10".parse().unwrap();
+        let second = "192.0.2.11".parse().unwrap();
+        for _ in 0..super::RateLimiter::MAX_REQUESTS {
+            assert!(limiter.allow(first).await);
+        }
+        assert!(limiter.allow(second).await);
+    }
 
     #[test]
     fn search_splits_letters_and_digits_in_model_names() {
