@@ -648,7 +648,7 @@ async fn import_sitemap_pages(
         const SITEMAP_LIMIT: usize = 50 * 1024 * 1024;
         let compressed = read_limited_body(response, SITEMAP_LIMIT).await?;
         let body_bytes = if compressed.starts_with(&[0x1f, 0x8b]) {
-            let decoder = GzDecoder::new(compressed.as_ref());
+            let decoder = GzDecoder::new(compressed.as_slice());
             let mut decoded = Vec::new();
             decoder
                 .take((SITEMAP_LIMIT + 1) as u64)
