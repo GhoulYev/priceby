@@ -7,7 +7,8 @@ use scraper::{Html, Selector};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
-use std::{collections::HashSet, time::Duration};
+use std::{collections::HashSet, io::Read, time::Duration};
+use flate2::read::GzDecoder;
 use tokio::time::sleep;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -629,10 +630,26 @@ async fn import_sitemap_pages(
             anyhow::bail!("robots.txt disallows sitemap URL {sitemap}");
         }
         let response = client.get(&sitemap).send().await?.error_for_status()?;
-        let body = response.text().await?;
-        if body.len() > 50 * 1024 * 1024 {
-            anyhow::bail!("Sitemap exceeds 50 MiB limit");
+        let compressed = response.bytes().await?;
+        const SITEMAP_LIMIT: usize = 50 * 1024 * 1024;
+        if compressed.len() > SITEMAP_LIMIT {
+            anyhow::bail!("Sitemap exceeds 50 MiB compressed limit");
         }
+        let body_bytes = if compressed.starts_with(&[0x1f, 0x8b]) {
+            let decoder = GzDecoder::new(compressed.as_ref());
+            let mut decoded = Vec::new();
+            decoder
+                .take((SITEMAP_LIMIT + 1) as u64)
+                .read_to_end(&mut decoded)?;
+            if decoded.len() > SITEMAP_LIMIT {
+                anyhow::bail!("Sitemap exceeds 50 MiB decompressed limit");
+            }
+            decoded
+        } else {
+            compressed.to_vec()
+        };
+        let body = String::from_utf8(body_bytes)?;
+
 
         let mut reader = quick_xml::Reader::from_str(&body);
         reader.config_mut().trim_text(true);
