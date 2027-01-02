@@ -2,13 +2,13 @@
 //! It deliberately does not bypass login, CAPTCHA, bot protection or paywalls.
 
 use crate::product_identity::resolve_product;
+use flate2::read::GzDecoder;
 use reqwest::Url;
 use scraper::{Html, Selector};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::PgPool;
 use std::{collections::HashSet, io::Read, time::Duration};
-use flate2::read::GzDecoder;
 use tokio::time::sleep;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -649,7 +649,6 @@ async fn import_sitemap_pages(
             compressed.to_vec()
         };
         let body = String::from_utf8(body_bytes)?;
-
 
         let mut reader = quick_xml::Reader::from_str(&body);
         reader.config_mut().trim_text(true);
