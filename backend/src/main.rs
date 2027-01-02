@@ -184,6 +184,7 @@ async fn search(
            OR p.title ILIKE '%' || $2 || '%'
            OR COALESCE(p.brand, '') ILIKE '%' || $2 || '%'
            OR COALESCE(p.model, '') ILIKE '%' || $2 || '%'
+           OR p.category = priceby_category_from_query($1)
         "#,
     )
     .bind(query)
@@ -212,6 +213,7 @@ async fn search(
            OR p.title ILIKE '%' || $2 || '%'
            OR COALESCE(p.brand, '') ILIKE '%' || $2 || '%'
            OR COALESCE(p.model, '') ILIKE '%' || $2 || '%'
+           OR p.category = priceby_category_from_query($1)
         GROUP BY p.id
         ORDER BY {order_by}
         LIMIT $3 OFFSET $4
@@ -296,17 +298,18 @@ async fn search_offers(
         SELECT COUNT(*)::bigint
         FROM products p
         JOIN offers o ON o.product_id = p.id AND o.is_active = TRUE AND o.currency = 'BYN'
-        WHERE p.search_vector @@ websearch_to_tsquery('simple', $1)
+        WHERE (p.search_vector @@ websearch_to_tsquery('simple', $1)
            OR p.normalized_title % $2
            OR p.normalized_title ILIKE '%' || $3 || '%'
                OR p.title ILIKE '%' || $3 || '%'
                OR COALESCE(p.brand, '') ILIKE '%' || $2 || '%'
                OR COALESCE(p.model, '') ILIKE '%' || $2 || '%'
+           OR p.category = priceby_category_from_query($1)
            OR NOT EXISTS (
                SELECT 1 FROM unnest(string_to_array($2, ' ')) AS tokens(token)
                WHERE length(token) > 0
                  AND p.normalized_title NOT ILIKE '%' || token || '%'
-           )
+           ))
         "#,
     )
     .bind(query)
@@ -342,6 +345,7 @@ async fn search_offers(
                OR p.title ILIKE '%' || $3 || '%'
                OR COALESCE(p.brand, '') ILIKE '%' || $2 || '%'
                OR COALESCE(p.model, '') ILIKE '%' || $2 || '%'
+           OR p.category = priceby_category_from_query($1)
                OR NOT EXISTS (
                    SELECT 1 FROM unnest(string_to_array($2, ' ')) AS tokens(token)
                    WHERE length(token) > 0

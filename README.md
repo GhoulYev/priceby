@@ -47,18 +47,20 @@ The frontend includes draft information pages at `/about`, `/terms`, `/privacy` 
 | Wildberries.by | Seller API / partner feed | Candidate only; seller API access is limited to the seller account's permissions |
 | Ozon.by | Seller API / partner feed | Candidate only; requires seller credentials and does not provide an unrestricted competitor catalogue |
 | Onliner.by | B2B API | Candidate only; partner access/contract may be required |
-| 21vek.by | Public product-card sitemap index + nested sitemap shards | Enabled; follows the published sitemap index with bounded same-host traversal; 50 pages/cycle |
+| 21vek.by | Public product-card sitemap index + nested sitemap shards | Enabled; follows the published sitemap index with bounded same-host traversal; 200 pages/cycle |
 | Deal.by | Approved product pages / YML | Candidate only; its currently published sitemap exposes landing pages rather than product-card URLs; an approved feed or product source is required |
 | 7745.by | Public product sitemap + Schema.org pages | Enabled; three product sitemap shards configured |
 | Shop.by | Approved product pages / YML | Candidate only; sitemap accessibility, robots.txt permissions and product-page data must be verified before activation |
 | e2.by | Public catalogue sitemap + Schema.org pages | Enabled; sitemap contains product detail URLs and is crawled incrementally |
 | TUF.by | Dedicated product sitemap + Schema.org pages | Enabled; published product sitemap configured |
 | RTK.by | Bitrix product sitemaps + Schema.org pages | Enabled; product sitemap shards configured; last runtime test found no supported Product/Offer records in the sampled pages |
+| 5element.by | Public gzip sitemap index + Schema.org product pages | Enabled; nested compressed sitemap shards are decoded with a 50 MiB decompressed-size limit; robots.txt enforced |
+| TECNO.BY | Public product sitemap index + Schema.org product pages | Enabled; two large product shards discovered through its sitemap index; GPU, RAM, CPU, motherboard, storage, PSU, case and peripheral paths prioritized; robots.txt enforced |
 | Cyber Market | Public product sitemap + product pages | Pilot connector enabled; 150 pages per 30-minute cycle, robots.txt enforced. |
 | iCenter | Public product sitemap + individual Apple product pages | Pilot connector enabled; direct iPhone 14 product URLs plus filtered sitemap import. robots.txt allows these product paths; terms still need confirmation. |
 | E-mall.by | Partner feed / API | Candidate only; an agreed format is required |
 
-PriceBY enables sitemap-based imports for Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by and RTK.by. The 21vek connector follows its published sitemap index and bounded child sitemaps. All sitemap connectors enforce same-host HTTPS, robots.txt rules, a 1.2-second minimum delay between product-page requests, and stop on HTTP 401/403/429/451 and server errors. Catalogue coverage is incremental: the worker processes a bounded number of pages per cycle, and only pages exposing supported Product/Offer data become searchable offers. Per-cycle page budgets are source-specific: Cyber Market 150, iCenter 100, 21vek 50, and 25 for each of the other four sitemap sources. A source being enabled does not guarantee every product page contains machine-readable prices or images. Onliner, Wildberries, Ozon and E-mall remain partner/API integrations; Deal.by and Shop.by remain candidates until their product URLs, robots.txt rules and permitted data access are verified. The crawler does not use login, CAPTCHA, proxy rotation, anti-bot bypass, or private APIs.
+PriceBY enables sitemap-based imports for Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by, RTK.by, 5element.by and TECNO.BY. The 21vek connector follows its published sitemap index and bounded child sitemaps. All sitemap connectors enforce same-host HTTPS, robots.txt rules, a 1.2-second minimum delay between product-page requests, and stop on HTTP 401/403/429/451 and server errors. Catalogue coverage is incremental: the worker processes a bounded number of pages per cycle, and only pages exposing supported Product/Offer data become searchable offers. The per-source sitemap budget is up to 200 pages per cycle; each page request remains separated by a 1.2-second delay. The worker rotates through sitemap URLs across cycles. Gzip sitemap documents are decompressed with a 50 MiB output limit. A source being enabled does not guarantee every product page contains machine-readable prices or images. Onliner, Wildberries, Ozon and E-mall remain partner/API integrations; Deal.by and Shop.by remain candidates until their product URLs, robots.txt rules and permitted data access are verified. The crawler does not use login, CAPTCHA, proxy rotation, anti-bot bypass, or private APIs.
 
 ## Run locally with Docker Compose
 
@@ -90,9 +92,9 @@ PriceBY enables sitemap-based imports for Cyber Market, iCenter, 21vek.by, 7745.
 
 The API applies SQL migrations during startup. PostgreSQL is bound to localhost and is not exposed to the public network by default. `NEXT_PUBLIC_API_URL` is embedded into the frontend at build time; set it in `.env` before building when deploying to a remote host.
 
-The initial enabled source set includes Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by and RTK.by. Search coverage grows as the background worker traverses their product sitemaps; it is not a complete catalogue of every Belarusian shop.
+The initial enabled source set includes Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by, RTK.by, 5element.by and TECNO.BY. Search coverage grows as the background worker traverses their product sitemaps; it is not a complete catalogue of every Belarusian shop.
 
-The first source sweep starts about 10 seconds after API startup. The sitemap connectors process up to their configured per-cycle budgets (21vek: 50; the other new connectors: 25) with a 1.2-second minimum delay, so the first catalogue population is gradual. Check `/api/v1/sources` and `docker compose logs -f api` to see import progress and errors.
+The first source sweep starts about 10 seconds after API startup. The sitemap connectors process up to their configured per-cycle budgets (up to 200 per enabled sitemap source) with a 1.2-second minimum delay, so the first catalogue population is gradual. Check `/api/v1/sources` and `docker compose logs -f api` to see import progress and errors.
 
 ## Configure a public Schema.org sitemap source
 
