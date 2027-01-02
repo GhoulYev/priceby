@@ -151,7 +151,7 @@ fn cors_layer_from_env() -> anyhow::Result<CorsLayer> {
         {
             anyhow::bail!("CORS entries must be bare http(s) origins: {raw_origin}");
         }
-        let origin = http::HeaderValue::from_str(raw_origin)
+        let origin = axum::http::HeaderValue::from_str(raw_origin)
             .map_err(|_| anyhow::anyhow!("Invalid CORS origin header: {raw_origin}"))?;
         origins.push(origin);
     }
