@@ -72,25 +72,26 @@ PriceBY enables sitemap-based imports for Cyber Market, iCenter, 21vek.by, 7745.
    ```
 
 3. Edit `.env` and replace `POSTGRES_PASSWORD` with a long, unique random value. Never commit `.env`. Keep the password in the URI-safe hexadecimal format if you use it in `DATABASE_URL`.
-4. Start the services:
+4. By default, the web interface is published on `127.0.0.1:3000` only. For temporary access from other devices on your test LAN, set `WEB_BIND_ADDRESS=0.0.0.0` in your local `.env`; do not commit a machine-specific LAN address. For a public deployment, keep the app bound to localhost and put an HTTPS reverse proxy (for example Caddy or Nginx) in front of it.
+5. Start the services:
 
    ```bash
    docker compose up --build -d
    ```
 
-5. Check status and logs:
+6. Check status and logs:
 
    ```bash
    docker compose ps
    docker compose logs -f
    ```
 
-6. Open:
+7. Open:
    - Web: <http://localhost:3000>
    - API health: <http://localhost:8080/health>
    - Source status: <http://localhost:8080/api/v1/sources>
 
-The API applies SQL migrations during startup. PostgreSQL is bound to localhost and is not exposed to the public network by default. `NEXT_PUBLIC_API_URL` is embedded into the frontend at build time; set it in `.env` before building when deploying to a remote host.
+The API applies SQL migrations during startup. PostgreSQL and the API are bound to localhost and are not exposed to the public network by default. The web container waits for the API readiness check, which verifies PostgreSQL connectivity. Containers restart automatically unless stopped. Configure exact browser origins with `CORS_ALLOWED_ORIGINS` only when cross-origin access is genuinely required; the bundled frontend uses same-origin API rewrites. `NEXT_PUBLIC_API_URL` is embedded into the frontend at build time; set it in `.env` before building when deploying to a remote host.
 
 The initial enabled source set includes Cyber Market, iCenter, 21vek.by, 7745.by, e2.by, TUF.by, RTK.by, 5element.by and TECNO.BY. Search coverage grows as the background worker traverses their product sitemaps; it is not a complete catalogue of every Belarusian shop.
 
