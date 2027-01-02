@@ -170,7 +170,7 @@ INSERT INTO stores (
 )
 VALUES (
     'TECNO.BY', 'www.tecno.by', 'schema_product', TRUE, FALSE, 1800,
-    '{"mode":"public_product_sitemap","sitemap_urls":["https://www.tecno.by/sitemap.xml"],"page_budget":200}'::jsonb
+    '{"mode":"public_product_sitemap","sitemap_urls":["https://www.tecno.by/sitemap.xml"],"page_budget":200,"path_prefixes":["/videocard","/dram","/cpu","/motherboard","/storage","/chassis","/powersupply","/periphery"]}'::jsonb
 )
 ON CONFLICT (domain) DO UPDATE SET
     name = EXCLUDED.name,
