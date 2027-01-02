@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::{env, net::SocketAddr, sync::Arc};
 use tokio::sync::RwLock;
-use tower_http::{\n    cors::{AllowOrigin, CorsLayer},\n    trace::TraceLayer,\n};
+use tower_http::{
+    cors::{AllowOrigin, CorsLayer},
+    trace::TraceLayer,
+};
 use uuid::Uuid;
 mod feed_import;
 mod marketplace_parser;
