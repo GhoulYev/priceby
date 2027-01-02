@@ -136,7 +136,6 @@ struct SourceStatus {
     last_error: Option<String>,
 }
 
-
 fn parse_cors_origins(configured: &str) -> anyhow::Result<Vec<axum::http::HeaderValue>> {
     let mut origins = Vec::new();
 
