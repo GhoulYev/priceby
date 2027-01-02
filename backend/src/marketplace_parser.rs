@@ -12,6 +12,10 @@ use sqlx::PgPool;
 use std::{collections::HashSet, io::Read, time::Duration};
 use tokio::time::sleep;
 
+// 21vek currently publishes roughly 1,600 child sitemap documents.
+// Keep a hard ceiling, but leave enough headroom for catalogue growth.
+const MAX_SITEMAP_DOCUMENTS: usize = 2_048;
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ParsedMarketplaceOffer {
     pub external_id: String,
@@ -634,8 +638,10 @@ async fn import_sitemap_pages(
         if processed_sitemaps.contains(&sitemap) {
             continue;
         }
-        if processed_sitemaps.len() >= 50 {
-            anyhow::bail!("Sitemap index exceeded the 50-document safety limit");
+        if processed_sitemaps.len() >= MAX_SITEMAP_DOCUMENTS {
+            anyhow::bail!(
+                "Sitemap index exceeded the {MAX_SITEMAP_DOCUMENTS}-document safety limit"
+            );
         }
         let parsed = Url::parse(&sitemap)?;
         if parsed.scheme() != "https" || parsed.host_str() != Some(domain) {
