@@ -376,10 +376,7 @@ fn normalize_title(input: &str) -> String {
     normalized.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-async fn read_limited_body(
-    response: reqwest::Response,
-    limit: usize,
-) -> anyhow::Result<Vec<u8>> {
+async fn read_limited_body(response: reqwest::Response, limit: usize) -> anyhow::Result<Vec<u8>> {
     if response
         .content_length()
         .is_some_and(|length| length > limit as u64)
