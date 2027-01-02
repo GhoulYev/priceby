@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::{env, net::SocketAddr, sync::Arc};
 use tokio::sync::RwLock;
-use tower_http::{cors::{AllowOrigin, CorsLayer}, trace::TraceLayer};
+use tower_http::{\n    cors::{AllowOrigin, CorsLayer},\n    trace::TraceLayer,\n};
 use uuid::Uuid;
 mod feed_import;
 mod marketplace_parser;
@@ -134,11 +134,14 @@ struct SourceStatus {
 }
 
 
-fn cors_layer_from_env() -> anyhow::Result<CorsLayer> {
-    let configured = env::var("CORS_ALLOWED_ORIGINS").unwrap_or_default();
+fn parse_cors_origins(configured: &str) -> anyhow::Result<Vec<axum::http::HeaderValue>> {
     let mut origins = Vec::new();
 
-    for raw_origin in configured.split(',').map(str::trim).filter(|v| !v.is_empty()) {
+    for raw_origin in configured
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         let parsed = reqwest::Url::parse(raw_origin)
             .map_err(|_| anyhow::anyhow!("Invalid CORS origin: {raw_origin}"))?;
         if !matches!(parsed.scheme(), "http" | "https")
@@ -151,10 +154,18 @@ fn cors_layer_from_env() -> anyhow::Result<CorsLayer> {
         {
             anyhow::bail!("CORS entries must be bare http(s) origins: {raw_origin}");
         }
+
         let origin = axum::http::HeaderValue::from_str(raw_origin)
             .map_err(|_| anyhow::anyhow!("Invalid CORS origin header: {raw_origin}"))?;
         origins.push(origin);
     }
+
+    Ok(origins)
+}
+
+fn cors_layer_from_env() -> anyhow::Result<CorsLayer> {
+    let configured = env::var("CORS_ALLOWED_ORIGINS").unwrap_or_default();
+    let origins = parse_cors_origins(&configured)?;
 
     // Same-origin requests do not require CORS. An empty list therefore
     // disables cross-origin browser access by default.
@@ -685,7 +696,7 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_search_query;
+    use super::{normalize_search_query, parse_cors_origins};
 
     #[test]
     fn search_splits_letters_and_digits_in_model_names() {
