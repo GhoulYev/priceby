@@ -98,7 +98,9 @@ async fn rate_limit(
         .get::<ConnectInfo<SocketAddr>>()
         .copied()
     else {
-        tracing::error!("Rate limiter requires socket ConnectInfo; refusing request without peer IP");
+        tracing::error!(
+            "Rate limiter requires socket ConnectInfo; refusing request without peer IP"
+        );
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
 
@@ -741,7 +743,11 @@ async fn main() -> anyhow::Result<()> {
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("PriceBY API listening on {addr}");
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
