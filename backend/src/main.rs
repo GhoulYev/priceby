@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::{env, net::SocketAddr, sync::Arc};
 use tokio::sync::RwLock;
-use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tower_http::{cors::{AllowOrigin, CorsLayer}, trace::TraceLayer};
 use uuid::Uuid;
 mod feed_import;
 mod marketplace_parser;
@@ -131,6 +131,38 @@ struct SourceStatus {
     last_success_at: Option<DateTime<Utc>>,
     last_imported_count: i64,
     last_error: Option<String>,
+}
+
+
+fn cors_layer_from_env() -> anyhow::Result<CorsLayer> {
+    let configured = env::var("CORS_ALLOWED_ORIGINS").unwrap_or_default();
+    let mut origins = Vec::new();
+
+    for raw_origin in configured.split(',').map(str::trim).filter(|v| !v.is_empty()) {
+        let parsed = reqwest::Url::parse(raw_origin)
+            .map_err(|_| anyhow::anyhow!("Invalid CORS origin: {raw_origin}"))?;
+        if !matches!(parsed.scheme(), "http" | "https")
+            || parsed.host_str().is_none()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.path() != "/"
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+        {
+            anyhow::bail!("CORS entries must be bare http(s) origins: {raw_origin}");
+        }
+        let origin = http::HeaderValue::from_str(raw_origin)
+            .map_err(|_| anyhow::anyhow!("Invalid CORS origin header: {raw_origin}"))?;
+        origins.push(origin);
+    }
+
+    // Same-origin requests do not require CORS. An empty list therefore
+    // disables cross-origin browser access by default.
+    Ok(if origins.is_empty() {
+        CorsLayer::new()
+    } else {
+        CorsLayer::new().allow_origin(AllowOrigin::list(origins))
+    })
 }
 
 async fn health() -> Json<Health> {
@@ -630,6 +662,7 @@ async fn main() -> anyhow::Result<()> {
         http,
         rate_cache: Arc::new(RwLock::new(None)),
     };
+    let cors = cors_layer_from_env()?;
     let app = Router::new()
         .route("/health", get(health))
         .route("/api/v1/search", get(search))
@@ -638,7 +671,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/sources", get(sources))
         .route("/api/v1/products/{id}/offers", get(product_offers))
         .with_state(state)
-        .layer(CorsLayer::permissive())
+        .layer(cors)
         .layer(TraceLayer::new_for_http());
 
     let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
