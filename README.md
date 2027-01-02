@@ -55,7 +55,7 @@ The frontend includes draft information pages at `/about`, `/terms`, `/privacy` 
 | TUF.by | Dedicated product sitemap + Schema.org pages | Enabled; published product sitemap configured |
 | RTK.by | Bitrix product sitemaps + Schema.org pages | Enabled; product sitemap shards configured; last runtime test found no supported Product/Offer records in the sampled pages |
 | 5element.by | Public gzip sitemap index + Schema.org product pages | Enabled; nested compressed sitemap shards are decoded with a 50 MiB decompressed-size limit; robots.txt enforced |
-| TECNO.BY | Public product sitemap index + Schema.org product pages | Enabled; two large product shards discovered through its sitemap index; robots.txt enforced |
+| TECNO.BY | Public product sitemap index + Schema.org product pages | Enabled; two large product shards discovered through its sitemap index; GPU, RAM, CPU, motherboard, storage, PSU, case and peripheral paths prioritized; robots.txt enforced |
 | Cyber Market | Public product sitemap + product pages | Pilot connector enabled; 150 pages per 30-minute cycle, robots.txt enforced. |
 | iCenter | Public product sitemap + individual Apple product pages | Pilot connector enabled; direct iPhone 14 product URLs plus filtered sitemap import. robots.txt allows these product paths; terms still need confirmation. |
 | E-mall.by | Partner feed / API | Candidate only; an agreed format is required |
