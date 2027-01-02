@@ -10,6 +10,23 @@ CREATE OR REPLACE FUNCTION priceby_classify_product(
 ) RETURNS TEXT
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE AS $$
     SELECT CASE
+      -- Device-level categories take precedence over components mentioned in
+      -- their specifications (e.g. a laptop with a GeForce GPU or DDR5 RAM).
+      WHEN lower(concat_ws(' ', product_title, product_brand, product_model))
+        ~ '(ноутбук|laptop|notebook|macbook)'
+        THEN 'laptops'
+      WHEN lower(concat_ws(' ', product_title, product_brand, product_model))
+        ~ '(смартфон|телефон|iphone|xiaomi|redmi|samsung[[:space:]]+galaxy|pixel[[:space:]]+[0-9])'
+        THEN 'smartphones'
+      WHEN lower(concat_ws(' ', product_title, product_brand, product_model))
+        ~ '(планшет|tablet|ipad|galaxy[[:space:]]+tab)'
+        THEN 'tablets'
+      WHEN lower(concat_ws(' ', product_title, product_brand, product_model))
+        ~ '(монитор|monitor|display)'
+        THEN 'monitors'
+      WHEN lower(concat_ws(' ', product_title, product_brand, product_model))
+        ~ '(материнск[а-я]*[[:space:]]+плат|motherboard|mainboard)'
+        THEN 'motherboards'
       WHEN lower(concat_ws(' ', product_title, product_brand, product_model))
         ~ '(видеокарт|графическ[[:space:]]+карт|graphics?[[:space:]]+card|gpu|geforce|radeon[[:space:]]+(rx|pro)|intel[[:space:]]+arc)'
         THEN 'graphics_cards'
