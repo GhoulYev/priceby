@@ -133,7 +133,27 @@ INSERT INTO stores (
 )
 VALUES (
     '5 элемент', '5element.by', 'schema_product', TRUE, FALSE, 1800,
-    '{"mode":"public_product_sitemap","sitemap_urls":["https://5element.by/sitemap_index.xml"],"page_budget":200}'::jsonb
+    '{"mode":"public_product_sitemap","sitemap_urls":["https://5element.by/sitemap/sitemap_index.xml"],"page_budget":200}'::jsonb
+)
+ON CONFLICT (domain) DO UPDATE SET
+    name = EXCLUDED.name,
+    source_kind = EXCLUDED.source_kind,
+    is_active = TRUE,
+    requires_partner_access = FALSE,
+    crawl_interval_seconds = EXCLUDED.crawl_interval_seconds,
+    adapter_config = EXCLUDED.adapter_config,
+    updated_at = NOW();
+
+
+-- TECNO.BY publishes two large public product sitemap shards. Its robots.txt
+-- allows ordinary product-card paths; search and checkout paths remain excluded.
+INSERT INTO stores (
+    name, domain, source_kind, is_active, requires_partner_access,
+    crawl_interval_seconds, adapter_config
+)
+VALUES (
+    'TECNO.BY', 'www.tecno.by', 'schema_product', TRUE, FALSE, 1800,
+    '{"mode":"public_product_sitemap","sitemap_urls":["https://www.tecno.by/sitemap.xml"],"page_budget":200}'::jsonb
 )
 ON CONFLICT (domain) DO UPDATE SET
     name = EXCLUDED.name,
